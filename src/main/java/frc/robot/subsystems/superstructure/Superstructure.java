@@ -110,6 +110,13 @@ public class Superstructure {
         Level.MEDIUM);
     private final Debouncer m_trenchAlertDebouncer = new Debouncer(kTrenchAlertDelay, DebounceType.RISING);
     private boolean m_nearTrench = false;
+    /**
+     * The auto path heads under a trench arm (set by the auto every loop, used once). The auto's
+     * trench brake holds the robot still until the hood is down; the look-ahead on the measured
+     * velocity then sees no trench (velocity 0), so without this the hood went back up and the
+     * brake held the robot for the rest of the auto.
+     */
+    private boolean m_trenchApproach = false;
     /** Near enough a trench that the intake must not pack (it would not be out in time). */
     private boolean m_noPackNearTrench = false;
     private boolean m_shooting = false;
@@ -171,9 +178,10 @@ public class Superstructure {
     /** Every loop, after the mechanisms (registered with {@link Periodics}). */
     public void periodic() {
         m_shot = compute();
-        m_nearTrench = TrenchGuard.nearTrench(m_drive.getPose(), m_drive.getFieldVelocity());
-        m_noPackNearTrench = TrenchGuard.nearTrench(m_drive.getPose(), m_drive.getFieldVelocity(), kPackTrenchLookahead,
-            kPackTrenchMargin);
+        m_nearTrench = m_trenchApproach || TrenchGuard.nearTrench(m_drive.getPose(), m_drive.getFieldVelocity());
+        m_noPackNearTrench = m_trenchApproach || TrenchGuard.nearTrench(m_drive.getPose(), m_drive.getFieldVelocity(),
+            kPackTrenchLookahead, kPackTrenchMargin);
+        m_trenchApproach = false;
         m_trenchAlert.set(m_trenchAlertDebouncer.calculate(
             m_nearTrench && (!m_intakeRack.isExtended() || m_hood.getAngleDeg() > kHoodDownDeg)));
         m_turretOnTarget = m_turretSteady.calculate(
@@ -248,6 +256,14 @@ public class Superstructure {
     }
 
     /** Low enough for a trench: intake fully out and hood down. */
+    /**
+     * For the auto: its path heads under a trench arm (call it every loop that is true). The next
+     * loop counts as near a trench: hood down, no feed, no pack.
+     */
+    public void setTrenchApproach() {
+        m_trenchApproach = true;
+    }
+
     public boolean isTrenchSafe() {
         return m_intakeRack.isExtended() && m_hood.getAngleDeg() <= kHoodDownDeg;
     }

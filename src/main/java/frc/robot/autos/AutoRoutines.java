@@ -224,9 +224,13 @@ public class AutoRoutines {
      */
     private void driveWithTrenchBrake(ChassisVelocities robotVelocity) {
         var heading = m_drive.getPose().getRotation();
-        boolean brake = !m_superstructure.isTrenchSafe()
-            && (TrenchGuard.mustBrake(m_drive.getPose(), m_drive.getFieldVelocity())
-                || TrenchGuard.mustBrake(m_drive.getPose(), robotVelocity.toFieldRelative(heading)));
+        boolean approach = TrenchGuard.mustBrake(m_drive.getPose(), m_drive.getFieldVelocity())
+            || TrenchGuard.mustBrake(m_drive.getPose(), robotVelocity.toFieldRelative(heading));
+        if (approach) {
+            // The path heads under the arm: hood down now, also while the brake holds the robot.
+            m_superstructure.setTrenchApproach();
+        }
+        boolean brake = approach && !m_superstructure.isTrenchSafe();
         m_trenchBrakes += brake ? 1 : 0;
         m_brakeHolding = brake;
         Telemetry.log("Auto/Trench Brake", brake);
