@@ -39,6 +39,7 @@ import frc.robot.sim.SimCalibrationTest;
 import frc.robot.sim.SimSmokeTest;
 import frc.robot.sim.SimSotmTest;
 import frc.robot.lib.commands.AlwaysLoop;
+import frc.robot.lib.commands.Cmds;
 import frc.robot.lib.commands.Periodics;
 import frc.robot.opmodes.OpModes;
 
@@ -133,7 +134,7 @@ public class Robot extends OpModeRobot {
      */
     @Override
     public void disabledInit() {
-        Scheduler.getDefault().cancelAll();
+        Cmds.cancelAll(Scheduler.getDefault());
     }
 
     /**

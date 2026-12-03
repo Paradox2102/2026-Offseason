@@ -107,7 +107,7 @@ public class AutoRoutines {
         Command shootInZone = Command.noRequirements(coroutine -> {
             coroutine.waitUntil(() -> ShotCalculator.inOurZone(drive.getPose(), Drive.isRedAlliance()));
             countShot();
-            coroutine.awaitAny(superstructure.shoot(),
+            coroutine.awaitAny(m_events.viaRoot(superstructure.shoot()),
                 Command.waitUntil(superstructure::isNearTrench).named("Near Trench"));
         }).named("Auto Shoot");
         m_shootEvent = shootInZone;
@@ -256,13 +256,13 @@ public class AutoRoutines {
     /** Shoot until auto ends. */
     private void shoot(Coroutine coroutine) {
         countShot();
-        coroutine.await(m_superstructure.shoot());
+        coroutine.await(m_events.viaRoot(m_superstructure.shoot()));
     }
 
     /** Shoot for the Match Options' shoot time (no ball sensor). */
     private void shootFor(Coroutine coroutine) {
         countShot();
-        coroutine.awaitAny(m_superstructure.shoot(),
+        coroutine.awaitAny(m_events.viaRoot(m_superstructure.shoot()),
             Command.waitFor(Seconds.of(m_shootTime.getAsDouble())).named("Shoot Time"));
     }
 
@@ -303,7 +303,7 @@ public class AutoRoutines {
      */
     private Command trenchShootOnTheMove(String side) {
         Command route = Command.noRequirements(coroutine -> {
-            coroutine.awaitAll(m_rack.extend(), follow(side + "-trench-sotm-1"));
+            coroutine.awaitAll(m_events.viaRoot(m_rack.extend()), follow(side + "-trench-sotm-1"));
             // Path 1 ends stopped in the lane, and path 2 goes straight under the arm from there:
             // end the shot now, so the hood comes down while the robot is stopped. The trench
             // guard's own "near" comes only as path 2 starts, and the trench brake then held the
@@ -330,7 +330,7 @@ public class AutoRoutines {
     /** Intake out, and wait until it is fully out (or {@link #kIntakeWait}). */
     private void waitForIntake(Coroutine coroutine) {
         Command extendAndWait = Command.noRequirements(inner -> {
-            inner.await(m_rack.extend());
+            inner.await(m_events.viaRoot(m_rack.extend()));
             inner.waitUntil(m_rack::isExtended);
         }).named("Wait For Intake");
         coroutine.awaitAny(extendAndWait, Command.waitFor(Seconds.of(kIntakeWait)).named("Intake Wait Limit"));

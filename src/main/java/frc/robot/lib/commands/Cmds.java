@@ -2,7 +2,9 @@ package frc.robot.lib.commands;
 
 import static org.wpilib.units.Units.Seconds;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.DoubleSupplier;
@@ -11,6 +13,7 @@ import org.wpilib.command3.Command;
 import org.wpilib.command3.Coroutine;
 import org.wpilib.command3.Mechanism;
 import org.wpilib.command3.NeedsNameBuilderStage;
+import org.wpilib.command3.Scheduler;
 
 /**
  * Small Commands v3 helpers for the patterns this robot used in Commands v2.
@@ -129,6 +132,24 @@ public final class Cmds {
             }
         }
         return true;
+    }
+
+    /**
+     * Cancels every queued and running command. {@link Scheduler#cancelAll()} (alpha-7) iterates
+     * its running map while it calls each cancel hook, so a hook that cancels another command
+     * crashes it (ConcurrentModificationException). This cancels a copy, a few passes at most.
+     */
+    public static void cancelAll(Scheduler scheduler) {
+        for (int pass = 0; pass < 10; pass++) {
+            List<Command> commands = new ArrayList<>(scheduler.getQueuedCommands());
+            commands.addAll(scheduler.getRunningCommands());
+            if (commands.isEmpty()) {
+                return;
+            }
+            for (Command command : commands) {
+                scheduler.cancel(command);
+            }
+        }
     }
 
     /** A command that does nothing and ends at once. */

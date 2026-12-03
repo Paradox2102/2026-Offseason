@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
 import org.wpilib.command3.Scheduler;
 
 import frc.robot.lib.commands.Cmds;
@@ -52,5 +53,48 @@ class AutoEventsTest {
         events.begin().enqueue("nothing");
         assertTrue(events.take().isEmpty());
         assertTrue(events.lastProblem().contains("nothing"));
+    }
+
+    /** An event holds a mechanism; the routine's step through viaRoot takes it. */
+    private record Race(Scheduler scheduler, Command root, Command event, Command step) {}
+
+    private static Race race(AutoEvents events, boolean viaRoot) {
+        var scheduler = Scheduler.getDefault();
+        scheduler.cancelAll();
+        var mech = new Mechanism() {};
+        Command event = Cmds.loop("Prepare", () -> {}, mech);
+        events.register("prepare", event);
+        Command step = Cmds.loop("Shoot", () -> {}, mech);
+        Command routine = Command.noRequirements(coroutine -> {
+            events.begin().enqueue("prepare");
+            coroutine.wait(org.wpilib.units.Units.Seconds.of(0.0));
+            coroutine.yield();
+            coroutine.yield();
+            coroutine.await(viaRoot ? events.viaRoot(step) : step);
+        }).named("Routine");
+        Command root = events.root("Auto", routine);
+        scheduler.schedule(root);
+        for (int i = 0; i < 10; i++) {
+            scheduler.run();
+        }
+        return new Race(scheduler, root, event, step);
+    }
+
+    @Test
+    void aStepThroughTheRootEndsOnlyTheEvent() {
+        var r = race(new AutoEvents(), true);
+        assertTrue(r.scheduler().isRunning(r.root()), "the auto keeps running");
+        assertTrue(r.scheduler().isRunning(r.step()), "the step has the mechanism");
+        assertFalse(r.scheduler().isScheduledOrRunning(r.event()), "the event was interrupted");
+        r.scheduler().cancel(r.root());
+        r.scheduler().run();
+        assertFalse(r.scheduler().isScheduledOrRunning(r.step()), "the step ends with the auto");
+    }
+
+    /** Why viaRoot exists: Commands v3 alpha-7 ends the whole auto for a step deep in the routine. */
+    @Test
+    void aDirectStepEndsTheWholeAuto() {
+        var r = race(new AutoEvents(), false);
+        assertFalse(r.scheduler().isScheduledOrRunning(r.root()));
     }
 }

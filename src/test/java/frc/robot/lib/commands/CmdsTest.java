@@ -125,4 +125,16 @@ class CmdsTest {
         loops(3);
         assertEquals(List.of("a"), log);
     }
+
+    @Test
+    void cancelAllTakesACancelHookThatCancelsAnother() {
+        var other = Cmds.loop("Other", () -> {}, new Mech());
+        var first = Cmds.runEnd("First", () -> {}, () -> m_scheduler.cancel(other), new Mech());
+        m_scheduler.schedule(other);
+        m_scheduler.schedule(first);
+        loops(2);
+        Cmds.cancelAll(m_scheduler);
+        assertTrue(m_scheduler.getRunningCommands().isEmpty());
+        assertTrue(m_scheduler.getQueuedCommands().isEmpty());
+    }
 }

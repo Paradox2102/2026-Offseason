@@ -8,6 +8,7 @@ import java.util.Map;
 import org.wpilib.command3.Command;
 import org.wpilib.command3.Coroutine;
 import org.wpilib.command3.Mechanism;
+import org.wpilib.command3.Scheduler;
 
 import bline.following.FollowerSession;
 import frc.robot.lib.commands.Cmds;
@@ -21,11 +22,26 @@ import frc.robot.lib.commands.Cmds;
  * parent. The events are started by the auto's root command (not by the path command), so they
  * keep running after their path ends, and they end with the auto. Commands v2 needed a
  * cancelEvents() call at the end of auto for the same result.
+ *
+ * <p>Every command of an auto that needs a mechanism must be a direct child of the root: the
+ * events, and the routine's own steps through {@link #viaRoot}. Commands v3 (alpha-7) resolves a
+ * conflict by cancelling the highest ancestor of the old command that the new command does not
+ * share. For a step deep in the routine against an event, that ancestor is the auto root itself,
+ * so the whole auto ended at its first shot. Between two children of the root, the conflict ends
+ * only the old child (as {@code asProxy()} did in Commands v2).
  */
 public final class AutoEvents {
     private final Map<String, Command> m_commands = new LinkedHashMap<>();
-    private final ArrayDeque<String> m_pending = new ArrayDeque<>();
     private String m_lastProblem = "";
+    /**
+     * What the root must start, in the order it was asked: a path event (a name) or a routine
+     * step (see {@link #viaRoot}). One queue keeps the order: an event the path passed after a
+     * step started takes the mechanism from the step, as it did in Commands v2.
+     */
+    private final ArrayDeque<Entry> m_pending = new ArrayDeque<>();
+
+    /** An event name, or a step and its flag that is set once it is started. */
+    private record Entry(String event, Command step, boolean[] forked) {}
 
     /** The command to start for the event {@code name}. */
     public void register(String name, Command command) {
@@ -42,7 +58,7 @@ public final class AutoEvents {
         return new FollowerSession.EventRun() {
             @Override
             public void enqueue(String name) {
-                m_pending.addLast(name);
+                m_pending.addLast(new Entry(name, null, null));
             }
 
             @Override
@@ -53,7 +69,7 @@ public final class AutoEvents {
         };
     }
 
-    /** Names queued and not yet started (tests). */
+    /** Events and steps queued and not yet started (tests). */
     public int pendingCount() {
         return m_pending.size();
     }
@@ -69,27 +85,76 @@ public final class AutoEvents {
      */
     public List<Command> take() {
         List<Command> commands = new ArrayList<>();
-        for (String name : m_pending) {
-            Command command = m_commands.get(name);
-            if (command == null) {
-                m_lastProblem = "no command for event \"" + name + "\"";
-                System.out.println("Auto: " + m_lastProblem);
-            } else {
-                commands.add(command);
+        for (Entry entry : takeEntries()) {
+            if (entry.event() != null) {
+                Command command = eventCommand(entry.event());
+                if (command != null) {
+                    commands.add(command);
+                }
             }
         }
-        m_pending.clear();
         return commands;
     }
 
-    /** Start each queued event's command as a child of the root (one that cannot start is reported). */
-    private void dispatch(Coroutine root) {
-        for (Command command : take()) {
-            var result = root.fork(command);
-            if (!result.successful()) {
-                m_lastProblem = "event \"" + command.name() + "\" did not start: " + result.getFailedCommands();
-                System.out.println("Auto: " + m_lastProblem);
+    /** Everything queued, in order, and empties the queue. */
+    private List<Entry> takeEntries() {
+        List<Entry> entries = new ArrayList<>(m_pending);
+        m_pending.clear();
+        return entries;
+    }
+
+    /** The command for an event name, or null (reported). */
+    private Command eventCommand(String name) {
+        Command command = m_commands.get(name);
+        if (command == null) {
+            m_lastProblem = "no command for event \"" + name + "\"";
+            System.out.println("Auto: " + m_lastProblem);
+        }
+        return command;
+    }
+
+    /**
+     * A routine step that needs a mechanism: the root starts {@code command} as its own child, and
+     * this command waits until it ends (and cancels it if this command is canceled). It works only
+     * inside an auto {@link #root}.
+     */
+    public Command viaRoot(Command command) {
+        boolean[] forked = {false};
+        Scheduler[] scheduler = {null};
+        return Command.noRequirements(coroutine -> {
+            forked[0] = false;
+            scheduler[0] = coroutine.scheduler();
+            m_pending.addLast(new Entry(null, command, forked));
+            coroutine.waitUntil(() -> forked[0]);
+            coroutine.waitUntil(() -> !coroutine.scheduler().isScheduledOrRunning(command));
+        }).whenCanceled(() -> {
+            m_pending.removeIf(e -> e.forked() == forked);
+            if (scheduler[0] != null) {
+                scheduler[0].cancel(command);
             }
+        }).named(command.name() + " (auto root)");
+    }
+
+    /** Start each queued event and routine step, in order, as a child of the root. */
+    private void dispatch(Coroutine root) {
+        for (Entry entry : takeEntries()) {
+            if (entry.event() != null) {
+                Command command = eventCommand(entry.event());
+                if (command != null) {
+                    start(root, command, "event");
+                }
+            } else {
+                start(root, entry.step(), "step");
+                entry.forked()[0] = true;
+            }
+        }
+    }
+
+    private void start(Coroutine root, Command command, String kind) {
+        var result = root.fork(command);
+        if (!result.successful()) {
+            m_lastProblem = kind + " \"" + command.name() + "\" did not start: " + result.getFailedCommands();
+            System.out.println("Auto: " + m_lastProblem);
         }
     }
 
@@ -110,6 +175,8 @@ public final class AutoEvents {
                 dispatch(coroutine);
                 coroutine.yield();
             }
-        }, holds).whenCanceled(m_pending::clear).named(name);
+        }, holds).whenCanceled(() -> {
+            m_pending.clear();
+        }).named(name);
     }
 }
