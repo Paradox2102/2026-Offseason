@@ -190,11 +190,19 @@ public class RobotContainer {
         // and Y is defined as to the left according to WPILib convention.
         Subsystems.m_swerveSubsystem.setDefaultCommand(
             // m_swerveSubsystem will execute this command periodically
-            Subsystems.m_swerveSubsystem.applyRequest(() ->
-                Subsystems.m_swerveSubsystem.getDrive().withVelocityX(-(m_controller.getLeftY() * Math.abs(m_controller.getLeftY())) * SwerveSubsystem.MaxSpeed) // Drive forward with negative Y (forward)
-                    .withVelocityY(-(m_controller.getLeftX() * Math.abs(m_controller.getLeftX())) * SwerveSubsystem.MaxSpeed) // Drive left with negative X (left)
-                    .withRotationalRate(Math.pow(m_controller.getRightX(), 4) * Math.signum(-m_controller.getRightX()) * SwerveSubsystem.MaxAngularRate) // Drive counterclockwise with negative X (left)
-            )
+            Subsystems.m_swerveSubsystem.applyRequest(() -> {
+                // Square the stick's magnitude so the drive direction matches the stick angle.
+                double x = -m_controller.getLeftY(); // forward
+                double y = -m_controller.getLeftX(); // left
+                double mag = Math.min(1.0, Math.hypot(x, y));
+                mag = mag < 0.05 ? 0.0 : (mag - 0.05) / 0.95; // deadband
+                mag *= mag;
+                double angle = Math.atan2(y, x);
+                return Subsystems.m_swerveSubsystem.getDrive()
+                    .withVelocityX(Math.cos(angle) * mag * SwerveSubsystem.MaxSpeed)
+                    .withVelocityY(Math.sin(angle) * mag * SwerveSubsystem.MaxSpeed)
+                    .withRotationalRate(Math.pow(m_controller.getRightX(), 4) * Math.signum(-m_controller.getRightX()) * SwerveSubsystem.MaxAngularRate); // Drive counterclockwise with negative X (left)
+            })
         );
         // Subsystems.m_turretAimSubsystem.setDefaultCommand(Subsystems.m_turretAimSubsystem.rotateToTarget());
 
