@@ -18,6 +18,7 @@ import frc.robot.calibration.IntakeZeroProcedure;
 import frc.robot.calibration.ShotTableProcedure;
 import frc.robot.calibration.SteerZeroProcedure;
 import frc.robot.calibration.TurretZeroProcedure;
+import frc.robot.subsystems.shooter.Hood;
 import frc.robot.generated.TunerConstants;
 import frc.robot.health.SwerveHealth;
 import frc.robot.subsystems.intake.IntakeConstants;
@@ -51,6 +52,8 @@ public class SimCalibrationTest {
     /** Next loop: the shot the robot works out now uses the recorded point. */
     private boolean m_liveCheck = false;
     private Command m_hoodJog = null;
+    /** Intake zero by hand: 0 = held in, 1 = let go. */
+    private int m_intakePhase = 0;
     /** Turret angle when the hold check starts, degrees. */
     private double m_turretBeforeDeg = Double.NaN;
 
@@ -123,7 +126,7 @@ public class SimCalibrationTest {
         } else if (t < 14) {
             step(5, RobotMode.UTILITY, true); // turret trim
         } else if (t < 26) {
-            step(6, RobotMode.UTILITY, true); // intake zero
+            step(6, RobotMode.UTILITY, false); // intake zero, by hand (disabled)
         } else if (t < 33) {
             step(7, RobotMode.UTILITY, true); // hood zero
         } else if (t < 37) {
@@ -202,17 +205,18 @@ public class SimCalibrationTest {
             }
             case 6 -> {
                 selectProcedure("Intake zero");
-                m_calibration.procedure(IntakeZeroProcedure.class).capture();
-                System.out.println("CALIB step 6: intake zero: three times out and in");
+                m_intakePhase = 0;
+                m_container.getIntakeRack().simHandHoldsIn(true);
+                System.out.println("CALIB step 6: intake zero, disabled: a hand holds the rack in, capture; lets go, capture");
             }
             case 7 -> {
                 selectProcedure("Hood zero");
                 var hood = m_calibration.procedure(HoodZeroProcedure.class);
                 hood.home();
-                hood.setTyped(42, 18);
+                hood.setTyped(Hood.kSimUpperStopDeg, 18);
                 m_hoodJog = m_container.getHood().jogUp();
                 m_command = m_hoodJog;
-                System.out.println("CALIB step 7: hood zero: home, up to the upper stop (42 deg in the sim), ratio");
+                System.out.printf("CALIB step 7: hood zero: home, up to the upper stop (%.0f deg in the sim), ratio%n", Hood.kSimUpperStopDeg);
             }
             case 8 -> {
                 selectProcedure("Feeder tuning");
@@ -267,6 +271,20 @@ public class SimCalibrationTest {
                 }
                 m_calibration.procedure(TurretZeroProcedure.class).capture();
                 return true;
+            }
+            case 6 -> {
+                // In readings with the hand holding the rack in; then let go, and the out readings
+                // once gravity has laid both sides on their out stops.
+                var intake = m_calibration.procedure(IntakeZeroProcedure.class);
+                if (m_intakePhase == 0 && sinceStart >= 0.5) {
+                    intake.capture();
+                    m_container.getIntakeRack().simHandHoldsIn(false);
+                    m_intakePhase = 1;
+                } else if (m_intakePhase == 1 && sinceStart >= 4.0) {
+                    intake.capture();
+                    return true;
+                }
+                return false;
             }
             case 7 -> {
                 // Capture while the jog holds the hood on its upper stop.
@@ -346,13 +364,15 @@ public class SimCalibrationTest {
             }
             case 6 -> {
                 var rack = m_container.getIntakeRack();
-                check(!m_calibration.procedure(IntakeZeroProcedure.class).isRunning(), "intake zero finished in 12 s");
                 double simLeft = IntakeConstants.kOutStopLeft;
                 double simRight = IntakeConstants.kOutStopRight + 0.006; // as in IntakeSim
                 System.out.printf("CALIB intake out stops: left %.4f m, right %.4f m (sim stops: %.4f, %.4f)%n",
                     rack.outStop(true), rack.outStop(false), simLeft, simRight);
                 check(Math.abs(rack.outStop(true) - simLeft) < 0.004 && Math.abs(rack.outStop(false) - simRight) < 0.004,
                     "each side measured its own out stop");
+                check(Math.abs(rack.reading(true) - simLeft) < 0.004 && Math.abs(rack.reading(false) - simRight) < 0.004,
+                    String.format("readings shifted: the rack at its out stops reads %.4f, %.4f m", rack.reading(true),
+                        rack.reading(false)));
             }
             case 7 -> {
                 double ratio = m_container.getHood().ratio();

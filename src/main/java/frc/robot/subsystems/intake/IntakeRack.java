@@ -17,6 +17,7 @@ import org.wpilib.util.Alert;
 import org.wpilib.util.Alert.Level;
 
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.configs.MotorOutputConfigs;
 import com.ctre.phoenix6.controls.CoastOut;
 import com.ctre.phoenix6.controls.MotionMagicVoltage;
 import com.ctre.phoenix6.controls.StaticBrake;
@@ -421,6 +422,47 @@ public class IntakeRack implements Mechanism {
     public void setOutStops(double left, double right) {
         m_left.m_state.setOutStop(left);
         m_right.m_state.setOutStop(right);
+    }
+
+    /**
+     * Intake zero by hand: coast (true) so the rack moves by hand and by gravity while disabled,
+     * or brake again (false). Enabled, the rack code sends its own controls anyway.
+     */
+    public void setCoastForHand(boolean coast) {
+        var mode = coast ? NeutralModeValue.Coast : NeutralModeValue.Brake;
+        for (var talon : new TalonFX[] {m_left.m_talon, m_right.m_talon}) {
+            // Only the neutral mode: read the motor output settings, change it, apply them again.
+            var output = new MotorOutputConfigs();
+            talon.getConfigurator().refresh(output);
+            output.NeutralMode = mode;
+            talon.getConfigurator().apply(output);
+        }
+    }
+
+    /**
+     * A side's Talon reading, meters. While disabled the rack code changes no reading, so two
+     * readings taken while disabled give the true distance the side moved.
+     */
+    public double reading(boolean left) {
+        return (left ? m_left : m_right).position();
+    }
+
+    /**
+     * Intake zero by hand: the readings with both sides held at the in stop, and with both at rest
+     * on their out stops. The out stops become out - in, used at once, and each Talon's reading is
+     * shifted so that the in stop reads 0.
+     */
+    public void zeroByHand(double inLeft, double inRight, double outLeft, double outRight) {
+        setOutStops(outLeft - inLeft, outRight - inRight);
+        m_left.m_talon.setPosition(m_left.position() - inLeft);
+        m_right.m_talon.setPosition(m_right.position() - inRight);
+    }
+
+    /** Simulator only: a hand holds both sides at the in stop (true), or lets go. */
+    public void simHandHoldsIn(boolean holds) {
+        if (m_sim != null) {
+            m_sim.handHoldsIn(holds);
+        }
     }
 
     /** A side's out stop in use, meters. */

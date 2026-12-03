@@ -108,6 +108,7 @@ public class Calibration {
     public void open(Procedure procedure, OpModeBindings bindings) {
         m_selected = procedure;
         m_message = "";
+        procedure.opened();
         procedure.bind(m_pad, bindings);
         if (procedure.saveWithY()) {
             bindings.onPressAlways(m_pad.faceUp(), this::save);
@@ -116,6 +117,7 @@ public class Calibration {
 
     /** Its opmode was closed. */
     public void close(Procedure procedure) {
+        procedure.closed();
         if (m_selected == procedure) {
             m_selected = null;
         }

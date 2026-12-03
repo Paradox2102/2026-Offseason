@@ -50,6 +50,8 @@ public class Hood implements Mechanism {
     /** Calibration: slowly up to the upper stop, past the soft limit (it is only as right as the ratio). */
     private final VoltageOut m_jogRequest = new VoltageOut(kJogVolts).withIgnoreSoftwareLimits(true);
     private static final double kJogVolts = 1.0;
+    /** The sim's upper stop, degrees above the lower stop: near the robot's (37.4 at 85:1). */
+    public static final double kSimUpperStopDeg = ShooterConstants.kHoodMaxDeg + 2;
     private final StallDetector m_stall = new StallDetector(0.002, 0.15, 0.2); // hood rps
     private final double m_startTime = Timer.getTimestamp();
     /** On a stop short of the goal: over 20 A, over 2 deg from the goal, under 5 deg/s, for 0.5 s. */
@@ -78,7 +80,7 @@ public class Hood implements Mechanism {
             // No gravity in the sim: the hood must stay up until the homing push finds the stop.
             // The sim's hood has the CAD ratio (kHoodRatio), whatever the Talon is told.
             m_sim = new SingleJointedArmSim(DCMotor.getKrakenX44Foc(1), ShooterConstants.kHoodRatio, 0.0264, 0.209,
-                0, Math.toRadians(ShooterConstants.kHoodMaxDeg + 2), false, Math.toRadians(3));
+                0, Math.toRadians(kSimUpperStopDeg), false, Math.toRadians(3));
             var state = m_talon.getSimState();
             state.Orientation = ChassisReference.CounterClockwise_Positive;
             state.setMotorType(TalonFXSimState.MotorType.KrakenX44);

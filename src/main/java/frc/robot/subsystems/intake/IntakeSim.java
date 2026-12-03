@@ -37,6 +37,8 @@ class IntakeSim {
     private double m_rightBlock = Double.NaN;
     /** Talon 22 does not answer: no power to its side, and its reading stays where it was. */
     private boolean m_rightDead = false;
+    /** A hand holds both sides at the in stop (Intake zero by hand). */
+    private boolean m_handHoldsIn = false;
 
     IntakeSim(TalonFX left, TalonFX right) {
         m_leftTalon = left;
@@ -64,6 +66,10 @@ class IntakeSim {
     }
 
     void update() {
+        if (m_handHoldsIn) {
+            m_left.setState(0, 0);
+            m_right.setState(0, 0);
+        }
         step(m_leftTalon.getSimState(), m_left, m_leftSkip, m_leftBlock, false);
         step(m_rightTalon.getSimState(), m_right, m_rightSkip, m_rightBlock, m_rightDead);
     }
@@ -81,6 +87,11 @@ class IntakeSim {
 
     void blockRight(double position) {
         m_rightBlock = position;
+    }
+
+    /** A hand holds both sides fully in (true), or lets go (false). */
+    void handHoldsIn(boolean holds) {
+        m_handHoldsIn = holds;
     }
 
     void killRight() {

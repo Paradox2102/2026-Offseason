@@ -50,7 +50,13 @@ public abstract class Procedure {
      * While this procedure is picked and the robot is enabled, Calibration holds the turret still
      * instead of letting it aim at the hub. False: the procedure aims or moves the turret itself.
      */
-    boolean holdTurret() {
+    /** Its opmode was picked. */
+    void opened() {}
+
+    /** Its opmode was closed. */
+    void closed() {}
+
+        boolean holdTurret() {
         return true;
     }
 
