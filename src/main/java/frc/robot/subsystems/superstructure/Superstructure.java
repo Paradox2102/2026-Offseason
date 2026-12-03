@@ -3,9 +3,6 @@ package frc.robot.subsystems.superstructure;
 import java.util.List;
 import java.util.function.DoubleSupplier;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.SubsystemBase;
 import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.filter.Debouncer.DebounceType;
 import org.wpilib.math.geometry.Pose2d;
@@ -13,7 +10,6 @@ import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.system.Timer;
 import org.wpilib.telemetry.Telemetry;
 import org.wpilib.tunable.Tunables;
-import org.wpilib.tunable.TunableBoolean;
 import org.wpilib.tunable.TunableDouble;
 import org.wpilib.util.Alert;
 import org.wpilib.util.Alert.Level;
@@ -32,6 +28,9 @@ import frc.robot.subsystems.shooter.ShooterConstants;
 import frc.robot.subsystems.shooter.ShotCalculator;
 import frc.robot.subsystems.shooter.ShotCalculator.Shot;
 import frc.robot.subsystems.shooter.Turret;
+import org.wpilib.command3.Command;
+import frc.robot.lib.commands.Cmds;
+import frc.robot.lib.commands.Periodics;
 
 /**
  * Makes the shooter parts work together.
@@ -57,7 +56,7 @@ import frc.robot.subsystems.shooter.Turret;
  * little and pulses there, with its rollers in, to push the last balls to the feed
  * ({@link PackPulse}). Not near a trench. When the shot ends the intake goes fully out again.
  */
-public class Superstructure extends SubsystemBase {
+public class Superstructure {
     private static final double kKeepFeedingSpeedFraction = 0.85;
     /** Keep feeding while the turret is within this many times its "ready" tolerance. */
     private static final double kKeepFeedingTurretFactor = 2.0;
@@ -122,8 +121,8 @@ public class Superstructure extends SubsystemBase {
     private boolean m_wheelReady = false;
     private boolean m_feeding = false;
     private Shot m_shot;
-    /** Dashboard switch: off = aim as if still, and shoot only when (nearly) still. */
-    private final TunableBoolean m_shootOnTheMove = Tunables.addBoolean("Shooter/Shoot On The Move", true);
+    /** Match Options "Shoot on the move": off = aim as if still, and shoot only when (nearly) still. */
+    private java.util.function.BooleanSupplier m_shootOnTheMove = () -> true;
     /**
      * Pack position as a fraction of each side's out stop, and the pulse. Start values (user): in
      * only a little, so the intake does not block the shots. Find the real ones on the robot.
@@ -158,7 +157,8 @@ public class Superstructure extends SubsystemBase {
         m_turret.setDefaultCommand(m_turret.track(
             () -> m_aimGate.turretGoal(m_drive.hasFieldPose(), m_shot.turretRot(), m_turret.getPosition())));
         // Track all the time: hoodGoal() is 0 near a trench.
-        m_hood.setDefaultCommand(m_hood.aim(this::hoodGoal).withName("Hood Track"));
+        m_hood.setDefaultCommand(m_hood.aim("Hood Track", this::hoodGoal));
+        Periodics.register(this::periodic);
     }
 
     private Shot compute() {
@@ -168,7 +168,7 @@ public class Superstructure extends SubsystemBase {
             m_shooting ? 0 : kZoneLookahead);
     }
 
-    @Override
+    /** Every loop, after the mechanisms (registered with {@link Periodics}). */
     public void periodic() {
         m_shot = compute();
         m_nearTrench = TrenchGuard.nearTrench(m_drive.getPose(), m_drive.getFieldVelocity());
@@ -196,6 +196,11 @@ public class Superstructure extends SubsystemBase {
         Telemetry.getTable("Field").log("Shot Aim Point", new Pose2d(m_shot.aimPoint(), Rotation2d.ZERO));
         Telemetry.log("Shooter/Slow Enough", slowEnough());
         Telemetry.log("Shooter/Blocked By", blockedBy());
+    }
+
+    /** Where "shoot on the move" comes from (the Match Options on the DS). */
+    public void setShootOnTheMoveSource(java.util.function.BooleanSupplier source) {
+        m_shootOnTheMove = source;
     }
 
     /**
@@ -245,6 +250,11 @@ public class Superstructure extends SubsystemBase {
     /** Low enough for a trench: intake fully out and hood down. */
     public boolean isTrenchSafe() {
         return m_intakeRack.isExtended() && m_hood.getAngleDeg() <= kHoodDownDeg;
+    }
+
+    /** The trench alert is on: near a trench and the robot does not fit under the arm. */
+    public boolean isTrenchAlert() {
+        return m_trenchAlert.get();
     }
 
     /** Near a trench: intake out, hood down, no feed. */
@@ -383,7 +393,7 @@ public class Superstructure extends SubsystemBase {
      * clears (runs back) and the intake goes fully out.
      */
     public Command shoot() {
-        return shoot(null, null).withName("Shoot");
+        return shoot("Shoot", null, null);
     }
 
     /**
@@ -391,20 +401,21 @@ public class Superstructure extends SubsystemBase {
      * aims as usual, and the distance limits of the tables do not apply).
      */
     public Command shootWith(DoubleSupplier flywheelRps, DoubleSupplier hoodDeg) {
-        return shoot(flywheelRps, hoodDeg).withName("Shoot With");
+        return shoot("Shoot With", flywheelRps, hoodDeg);
     }
 
-    private Command shoot(DoubleSupplier flywheelRps, DoubleSupplier hoodDeg) {
-        return Commands.parallel(
+    private Command shoot(String name, DoubleSupplier flywheelRps, DoubleSupplier hoodDeg) {
+        Command parts = Command.parallel(
             m_flywheel.spin(this::flywheelGoal),
             m_hood.aim(this::hoodGoal),
-            m_feeder.feedWhen(this::feedGate))
-            .beforeStarting(() -> {
+            m_feeder.feedWhen(this::feedGate)).named(name + " Parts");
+        return Cmds.wrap(name, parts,
+            () -> {
                 m_shooting = true;
                 m_flywheelOverride = flywheelRps;
                 m_hoodOverride = hoodDeg;
-            })
-            .finallyDo(() -> {
+            },
+            () -> {
                 m_feeding = false;
                 m_shooting = false;
                 m_feedStart = Double.NaN;
@@ -418,13 +429,13 @@ public class Superstructure extends SubsystemBase {
      * so the shot is ready when the robot stops. A shoot() that follows takes over.
      */
     public Command prepare() {
-        return Commands.parallel(
+        return Command.parallel(
             m_flywheel.spin(this::flywheelGoal),
-            m_hood.aim(this::hoodGoal)).withName("Prepare Shot");
+            m_hood.aim(this::hoodGoal)).named("Prepare Shot");
     }
 
     /** Hold to eject: the feed path and the intake rollers run out. */
     public Command eject() {
-        return Commands.parallel(m_feeder.eject(), m_intakeRoller.runOut()).withName("Eject");
+        return Command.parallel(m_feeder.eject(), m_intakeRoller.runOut()).named("Eject");
     }
 }

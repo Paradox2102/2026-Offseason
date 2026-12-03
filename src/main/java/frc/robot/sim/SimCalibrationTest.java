@@ -1,7 +1,7 @@
 package frc.robot.sim;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Pose2d;
@@ -145,9 +145,9 @@ public class SimCalibrationTest {
             m_midDone = midStep(m_step, t - m_stepStart);
         }
         // Commands scheduled while disabled are dropped: start them once enabled.
-        if (m_command != null && org.wpilib.driverstation.RobotState.isEnabled() && !m_command.isScheduled()
+        if (m_command != null && org.wpilib.driverstation.RobotState.isEnabled() && !Scheduler.getDefault().isScheduledOrRunning(m_command)
                 && t - m_stepStart > 0.1) {
-            CommandScheduler.getInstance().schedule(m_command);
+            Scheduler.getDefault().schedule(m_command);
             m_command = null;
         }
         DriverStationSim.notifyNewData();
@@ -161,7 +161,11 @@ public class SimCalibrationTest {
         m_step = step;
         m_stepStart = m_timer.get();
         m_midDone = false;
-        DriverStationSim.setRobotMode(mode);
+        if (mode == RobotMode.TELEOPERATED) {
+            SimDs.select(mode, "Match");
+        } else {
+            DriverStationSim.setRobotMode(mode);
+        }
         DriverStationSim.setEnabled(enabled);
         DriverStationSim.notifyNewData();
         var sup = m_container.getSuperstructure();
@@ -172,7 +176,7 @@ public class SimCalibrationTest {
             }
             case 1 -> System.out.println("CALIB step 1: Utility mode, enabled; robot at (2.5, 3.0)");
             case 2 -> {
-                m_calibration.select("Shot table");
+                selectProcedure("Shot table");
                 var shot = m_calibration.procedure(ShotTableProcedure.class);
                 m_distance = shot.distance();
                 m_tableBefore = sup.getShot().flywheelRps();
@@ -188,21 +192,21 @@ public class SimCalibrationTest {
                 m_command = shot.shoot();
             }
             case 4 -> {
-                m_calibration.select("Steer zero");
+                selectProcedure("Steer zero");
                 m_command = SwerveHealth.wheelsForward(m_drive);
                 System.out.println("CALIB step 4: steer zero: wheels forward, then capture");
             }
             case 5 -> {
-                m_calibration.select("Turret zero");
+                selectProcedure("Turret zero");
                 System.out.println("CALIB step 5: turret zero: turn to 3 deg, then record the trim");
             }
             case 6 -> {
-                m_calibration.select("Intake zero");
+                selectProcedure("Intake zero");
                 m_calibration.procedure(IntakeZeroProcedure.class).capture();
                 System.out.println("CALIB step 6: intake zero: three times out and in");
             }
             case 7 -> {
-                m_calibration.select("Hood zero");
+                selectProcedure("Hood zero");
                 var hood = m_calibration.procedure(HoodZeroProcedure.class);
                 hood.home();
                 hood.setTyped(42, 18);
@@ -211,7 +215,7 @@ public class SimCalibrationTest {
                 System.out.println("CALIB step 7: hood zero: home, up to the upper stop (42 deg in the sim), ratio");
             }
             case 8 -> {
-                m_calibration.select("Feeder tuning");
+                selectProcedure("Feeder tuning");
                 var feeder = m_calibration.procedure(FeederProcedure.class);
                 double before = m_container.getFeeder().feedSpeeds()[0];
                 feeder.jog(5);
@@ -222,7 +226,7 @@ public class SimCalibrationTest {
             }
             case 9 -> {
                 // Picked while disabled, as at the robot. The robot moves, so aiming would turn the turret.
-                m_calibration.select("Hood zero");
+                selectProcedure("Hood zero");
                 m_drive.resetPose(new Pose2d(5.0, 6.5, Rotation2d.ZERO));
                 System.out.println("CALIB step 9: Utility mode disabled, hood zero picked, robot moved to (5.0, 6.5)");
             }
@@ -231,7 +235,7 @@ public class SimCalibrationTest {
                 System.out.printf("CALIB step 10: enabled: the turret must hold %.1f deg, not aim at the hub%n", m_turretBeforeDeg);
             }
             case 11 -> {
-                m_calibration.select("Turret zero");
+                selectProcedure("Turret zero");
                 System.out.println("CALIB step 11: Utility mode disabled, turret zero picked");
             }
             case 12 -> System.out.println("CALIB step 12: enabled: jig zero, then the turret turns 90 deg clockwise");
@@ -272,7 +276,7 @@ public class SimCalibrationTest {
                 System.out.printf("CALIB hood at the upper stop: %.1f deg, %.2f motor turns from the lower stop%n",
                     m_container.getHood().getAngleDeg(), m_container.getHood().motorTurnsFromStop());
                 m_calibration.procedure(HoodZeroProcedure.class).capture();
-                CommandScheduler.getInstance().cancel(m_hoodJog);
+                Scheduler.getDefault().cancel(m_hoodJog);
                 return true;
             }
             default -> {
@@ -285,7 +289,7 @@ public class SimCalibrationTest {
         var sup = m_container.getSuperstructure();
         switch (step) {
             case 2 -> {
-                CommandScheduler.getInstance().cancelAll();
+                Scheduler.getDefault().cancelAll();
                 int scored = m_container.getFuelSim().getField().scored(false) - m_scoredBefore;
                 int shots = m_container.getFuelSim().getField().shots() - m_shotsBefore;
                 System.out.printf("CALIB shot with the jogged values: %d balls shot, %d scored%n", shots, scored);
@@ -320,7 +324,7 @@ public class SimCalibrationTest {
                         shot.flywheelRps(), point.flywheelRps()));
             }
             case 4 -> {
-                CommandScheduler.getInstance().cancelAll();
+                Scheduler.getDefault().cancelAll();
                 var steer = m_calibration.procedure(SteerZeroProcedure.class);
                 steer.capture();
                 double[] inUse = TunerConstants.encoderOffsets();
@@ -367,7 +371,7 @@ public class SimCalibrationTest {
                     String.format("after the jig zero the turret turned to %.1f deg (check: -90, clockwise)", now));
             }
             case 8 -> {
-                CommandScheduler.getInstance().cancelAll();
+                Scheduler.getDefault().cancelAll();
                 System.out.printf("CALIB feeder fire-rate test: %d dips%n", m_calibration.procedure(FeederProcedure.class).dips());
                 check(m_calibration.save(), "saved");
                 try {
@@ -386,5 +390,11 @@ public class SimCalibrationTest {
             }
             default -> {}
         }
+    }
+
+    /** Pick the procedure's Calibration opmode on the DS (and in Calibration at once, for this loop). */
+    private void selectProcedure(String name) {
+        SimDs.select(RobotMode.UTILITY, name);
+        m_calibration.select(name);
     }
 }

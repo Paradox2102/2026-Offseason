@@ -2,8 +2,6 @@ package frc.robot.subsystems.shooter;
 
 import java.util.function.DoubleSupplier;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.SubsystemBase;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.system.DCMotor;
@@ -30,6 +28,10 @@ import frc.robot.health.HealthMonitor;
 import frc.robot.lib.phoenix.PhoenixUtil;
 import frc.robot.lib.util.AlertPublisher;
 import frc.robot.lib.util.StallDetector;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
+import frc.robot.lib.commands.Cmds;
+import frc.robot.lib.commands.Periodics;
 
 /**
  * The hood (Talon 41). Angles are degrees above its lower stop; up is positive.
@@ -41,7 +43,7 @@ import frc.robot.lib.util.StallDetector;
  * <p>The ratio and the angle at the lower stop measured on the robot (Calibration, "Hood zero") are
  * used over the constants.
  */
-public class Hood extends SubsystemBase {
+public class Hood implements Mechanism {
     private final TalonFX m_talon = new TalonFX(CanIds.hood, CanIds.k_canBus3);
     private final MotionMagicVoltage m_request = new MotionMagicVoltage(0);
     private final VoltageOut m_homeRequest = new VoltageOut(ShooterConstants.kHoodHomeVolts);
@@ -81,6 +83,7 @@ public class Hood extends SubsystemBase {
             state.Orientation = ChassisReference.CounterClockwise_Positive;
             state.setMotorType(TalonFXSimState.MotorType.KrakenX44);
         }
+        Periodics.register(this::periodic, this::simulationPeriodic);
     }
 
     private void applyConfig() {
@@ -114,7 +117,7 @@ public class Hood extends SubsystemBase {
         return config;
     }
 
-    @Override
+    /** Every loop, before the commands (registered with {@link Periodics}). */
     public void periodic() {
         double now = Timer.getTimestamp();
         if (m_talon.hasResetOccurred() && now - m_startTime > 3.0) {
@@ -188,7 +191,7 @@ public class Hood extends SubsystemBase {
 
     /** Calibration: slowly up (1 V, past the soft limit) while held, to find the upper stop. */
     public Command jogUp() {
-        return startEnd(() -> m_jogging = true, () -> m_jogging = false).withName("Hood Jog Up");
+        return Cmds.startEnd("Hood Jog Up", () -> m_jogging = true, () -> m_jogging = false, this);
     }
 
     public double getAngleDeg() {
@@ -205,15 +208,20 @@ public class Hood extends SubsystemBase {
 
     /** Follow the angle from the supplier (clamped to the hood's range) until interrupted. */
     public Command aim(DoubleSupplier goalDeg) {
-        return run(() -> m_goalDeg = Math.clamp(goalDeg.getAsDouble(), 0.0, ShooterConstants.kHoodMaxDeg)).withName("Hood Aim");
+        return aim("Hood Aim", goalDeg);
+    }
+
+    /** {@link #aim(DoubleSupplier)} with its own name (the default command is "Hood Track"). */
+    public Command aim(String name, DoubleSupplier goalDeg) {
+        return Cmds.loop(name, () -> m_goalDeg = Math.clamp(goalDeg.getAsDouble(), 0.0, ShooterConstants.kHoodMaxDeg), this);
     }
 
     /** Down to the stop (to fit under the trench). */
     public Command stow() {
-        return run(() -> m_goalDeg = 0).withName("Hood Stow");
+        return Cmds.loop("Hood Stow", () -> m_goalDeg = 0, this);
     }
 
-    @Override
+    /** Simulator only, right after {@link #periodic()} (registered with {@link Periodics}). */
     public void simulationPeriodic() {
         var state = m_talon.getSimState();
         state.setSupplyVoltage(RobotController.getBatteryVoltage());

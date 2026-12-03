@@ -3,8 +3,6 @@ package frc.robot.subsystems.shooter;
 import java.util.List;
 import java.util.function.IntSupplier;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.SubsystemBase;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.system.DCMotor;
@@ -31,6 +29,10 @@ import frc.robot.lib.sim.RollerSim;
 import frc.robot.lib.util.AlertPublisher;
 import frc.robot.subsystems.shooter.FeedLogic.Mode;
 import frc.robot.subsystems.shooter.FeedLogic.Out;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
+import frc.robot.lib.commands.Cmds;
+import frc.robot.lib.commands.Periodics;
 
 /**
  * The path from the hopper to the flywheel: indexer roller (30), belt tunnels (31, 32), Scotty
@@ -44,7 +46,7 @@ import frc.robot.subsystems.shooter.FeedLogic.Out;
  * <p>Speeds are motor rps: main's feed speeds (ShooterConstants), or the ones tuned on the robot
  * (Calibration, "Feeder tuning"). Inversions are main's (2026-10-25).
  */
-public class Feeder extends SubsystemBase {
+public class Feeder implements Mechanism {
     /** One motor of the path. */
     private record Stage(String name, TalonFX talon, double statorLimit, RollerSim sim) {}
 
@@ -86,6 +88,7 @@ public class Feeder extends SubsystemBase {
         m_logic = new FeedLogic(m_stages.size(), ShooterConstants.kFeedRunOnTime, ShooterConstants.kFeedClearTime,
             ShooterConstants.kFeedJamTime,
             ShooterConstants.kFeedUnjamTime, ShooterConstants.kFeedJamAlertCount, ShooterConstants.kFeedJamWindow);
+        Periodics.register(this::periodic, this::simulationPeriodic);
     }
 
     private Stage stage(String name, int id, CANBus bus, InvertedValue inverted,
@@ -155,18 +158,18 @@ public class Feeder extends SubsystemBase {
      * command ends (the shot is over) the feed path clears: everything runs back for a moment.
      */
     public Command feedWhen(java.util.function.BooleanSupplier ready) {
-        return runEnd(() -> {
+        return Cmds.runEnd("Feed When Ready", () -> {
             if (ready.getAsBoolean()) {
                 set(Mode.FEED, "Feeding");
             } else {
                 set(Mode.STOP, "Waiting");
             }
-        }, () -> set(Mode.END, "Stopped")).withName("Feed When Ready");
+        }, () -> set(Mode.END, "Stopped"), this);
     }
 
     /** Everything out (a jam, or a ball we do not want). */
     public Command eject() {
-        return runEnd(() -> set(Mode.EJECT, "Ejecting"), () -> set(Mode.STOP, "Stopped")).withName("Feeder Eject");
+        return Cmds.runEnd("Feeder Eject", () -> set(Mode.EJECT, "Ejecting"), () -> set(Mode.STOP, "Stopped"), this);
     }
 
     /**
@@ -174,7 +177,7 @@ public class Feeder extends SubsystemBase {
      * check: watch its speed and current.
      */
     public Command runStage(IntSupplier stage) {
-        return runEnd(() -> {
+        return Cmds.runEnd("Feeder One Stage", () -> {
             int solo = stage.getAsInt();
             for (int i = 0; i < m_stages.size(); i++) {
                 var talon = m_stages.get(i).talon();
@@ -189,7 +192,7 @@ public class Feeder extends SubsystemBase {
         }, () -> {
             m_soloStage = -1;
             set(Mode.STOP, "Stopped");
-        }).withName("Feeder One Stage");
+        }, this);
     }
 
     /** Feed speeds per stage, motor rps (a copy). */
@@ -240,7 +243,7 @@ public class Feeder extends SubsystemBase {
         return m_state.equals("Feeding");
     }
 
-    @Override
+    /** Every loop, before the commands (registered with {@link Periodics}). */
     public void periodic() {
         double now = Timer.getTimestamp();
         // No command runs: finish the vertical roller's run-on and the clear. Disabled, the Talons
@@ -266,7 +269,7 @@ public class Feeder extends SubsystemBase {
         }
     }
 
-    @Override
+    /** Simulator only, right after {@link #periodic()} (registered with {@link Periodics}). */
     public void simulationPeriodic() {
         for (Stage s : m_stages) {
             s.sim().update();

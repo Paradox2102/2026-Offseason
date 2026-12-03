@@ -4,13 +4,10 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.button.CommandGamepad;
-import org.wpilib.command2.button.Trigger;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.button.CommandGamepad;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.telemetry.Telemetry;
-import org.wpilib.tunable.Selectable;
-import org.wpilib.tunable.Tunables;
 import org.wpilib.util.Alert;
 import org.wpilib.util.Alert.Level;
 
@@ -22,15 +19,19 @@ import frc.robot.subsystems.shooter.Flywheel;
 import frc.robot.subsystems.shooter.Hood;
 import frc.robot.subsystems.shooter.Turret;
 import frc.robot.subsystems.superstructure.Superstructure;
+import frc.robot.lib.commands.AlwaysLoop;
+import frc.robot.lib.commands.Cmds;
+import frc.robot.lib.commands.OpModeBindings;
 
 /**
  * The calibration tool: procedures that measure what only the robot can give (shot table, steer,
  * turret, intake and hood zero, feed speeds), and the file that keeps the results
  * ({@link CalibrationStore}). The values in the file are used over the constants from boot on.
  *
- * <p>Elastic tab "Calibration": pick the procedure, read its step, instructions and readings, type
- * values, Capture and Save. The test gamepad (port 2) works only in Utility mode (the 2027 name of
- * Test mode) and only for the procedure picked. Y saves (not in SysId, which uses Y).
+ * <p>Each procedure is a Utility opmode in the Driver Station list (group "Calibration"); its step,
+ * instructions and readings show on the DS display and on the Elastic tab "Calibration", where
+ * the typed values, Capture and Save are. The test gamepad (port 2) works for the procedure whose
+ * opmode is picked. Y saves (not in SysId, which uses Y).
  */
 public class Calibration {
     private static CalibrationStore s_store;
@@ -38,11 +39,13 @@ public class Calibration {
     private static String s_loadProblem = null;
 
     private final List<Procedure> m_procedures = new ArrayList<>();
-    private final Selectable<Procedure> m_chooser = new Selectable<>();
+    private final CommandGamepad m_pad;
+    private final Turret m_turret;
     private final Alert m_fileAlert = AlertPublisher.create("Health", "calibration/file", "", Level.MEDIUM);
     private final SysIdProcedure m_sysId;
     /** The angle the turret holds while a procedure that does not aim is picked, rotations. */
     private double m_turretHoldRot = 0;
+    /** The procedure whose opmode is picked, or null. */
     private Procedure m_selected;
     private String m_message = "";
 
@@ -72,6 +75,8 @@ public class Calibration {
 
     public Calibration(CommandGamepad pad, Drive drive, Turret turret, Hood hood, Flywheel flywheel, Feeder feeder,
                        IntakeRack rack, Superstructure superstructure) {
+        m_pad = pad;
+        m_turret = turret;
         add(new ShotTableProcedure(this, superstructure, flywheel, hood));
         add(new SteerZeroProcedure(this, drive));
         add(new TurretZeroProcedure(this, turret));
@@ -79,39 +84,54 @@ public class Calibration {
         add(new HoodZeroProcedure(this, hood));
         add(new FeederProcedure(this, feeder, flywheel, superstructure));
         m_sysId = add(new SysIdProcedure(drive));
-        m_selected = m_procedures.get(0);
-        m_chooser.onChange(p -> m_selected = p);
-        Tunables.publish("Calibration/Procedure", m_chooser);
-
-        Trigger utility = new Trigger(RobotState::isUtility);
-        // In Utility mode the turret's default command still aims at the hub. Hold it still for the
-        // procedures that do not shoot. isUtility() is true while disabled too, and a command
-        // scheduled while disabled is dropped, so the hold starts at the enable.
-        new Trigger(RobotState::isUtilityEnabled).and(() -> m_selected.holdTurret())
-            .whileTrue(turret.track(() -> m_turretHoldRot).beforeStarting(() -> m_turretHoldRot = turret.getPosition())
-                .withName("Calibration Turret Hold"));
-        for (Procedure p : m_procedures) {
-            Trigger active = utility.and(() -> m_selected == p);
-            p.bind(pad, active);
-            if (p.saveWithY()) {
-                pad.faceUp().and(active).onTrue(Commands.runOnce(this::save).ignoringDisable(true));
-            }
-        }
-        Tunables.publish("Calibration/Capture", Commands.runOnce(this::capture).ignoringDisable(true).withName("Capture"));
-        Tunables.publish("Calibration/Save", Commands.runOnce(this::save).ignoringDisable(true).withName("Save"));
+        AlwaysLoop.dashboardButton("Calibration/Capture", this::capture);
+        AlwaysLoop.dashboardButton("Calibration/Save", this::save);
         get();
         m_fileAlert.setText(s_loadProblem == null ? "" : s_loadProblem);
         m_fileAlert.set(s_loadProblem != null);
     }
 
     private <T extends Procedure> T add(T procedure) {
-        if (m_procedures.isEmpty()) {
-            m_chooser.addDefault(procedure.name(), procedure);
-        } else {
-            m_chooser.add(procedure.name(), procedure);
-        }
         m_procedures.add(procedure);
         return procedure;
+    }
+
+    /** The procedures, in the order of the Driver Station list. */
+    public List<Procedure> procedures() {
+        return List.copyOf(m_procedures);
+    }
+
+    /**
+     * Its opmode was picked: this procedure is the one the readings, Capture and Save are for, and
+     * the test gamepad drives it. The bindings end with the opmode.
+     */
+    public void open(Procedure procedure, OpModeBindings bindings) {
+        m_selected = procedure;
+        m_message = "";
+        procedure.bind(m_pad, bindings);
+        if (procedure.saveWithY()) {
+            bindings.onPressAlways(m_pad.faceUp(), this::save);
+        }
+    }
+
+    /** Its opmode was closed. */
+    public void close(Procedure procedure) {
+        if (m_selected == procedure) {
+            m_selected = null;
+        }
+    }
+
+    /**
+     * What runs while the procedure's opmode is enabled: in Utility mode the turret's default
+     * command still aims at the hub, so the procedures that do not shoot hold it still; others
+     * may have their own command. Null: nothing.
+     */
+    public Command enabledCommand(Procedure procedure) {
+        if (procedure.holdTurret()) {
+            return Cmds.before("Calibration Turret Hold", () -> m_turretHoldRot = m_turret.getPosition(),
+                m_turret.track(() -> m_turretHoldRot));
+        }
+        return procedure.enabledCommand();
     }
 
     /** The values to change and save. */
@@ -121,8 +141,8 @@ public class Calibration {
 
     /** The dashboard's Capture button: the picked procedure's main action. */
     public void capture() {
-        if (!RobotState.isUtility()) {
-            m_message = "Capture works only in Utility mode";
+        if (!RobotState.isUtility() || m_selected == null) {
+            m_message = "Capture works only in a Calibration opmode (Utility)";
             return;
         }
         m_selected.capture();
@@ -148,13 +168,23 @@ public class Calibration {
         }
     }
 
-    /** Sim test: pick a procedure without the dashboard. */
+    /** Sim test: pick a procedure without the Driver Station (no gamepad bindings). */
     public void select(String name) {
         for (var p : m_procedures) {
             if (p.name().equals(name)) {
                 m_selected = p;
             }
         }
+    }
+
+    /** The procedure whose opmode is picked, or null. */
+    public Procedure selected() {
+        return m_selected;
+    }
+
+    /** The last Capture/Save message. */
+    public String message() {
+        return m_message;
     }
 
     /** Sim test: the procedure of this class. */
@@ -164,12 +194,21 @@ public class Calibration {
 
     /** Call every loop. */
     public void periodic() {
-        m_selected.periodic();
         Telemetry.log("Calibration/Utility Mode", RobotState.isUtility());
-        Telemetry.log("Calibration/Step", RobotState.isUtility() ? m_selected.step() : "Utility mode only (Test mode)");
-        Telemetry.log("Calibration/Instructions", m_selected.instructions());
-        for (int i = 0; i < 4; i++) {
-            Telemetry.log("Calibration/Reading " + (i + 1), m_selected.reading(i));
+        Telemetry.log("Calibration/Procedure", m_selected == null ? "" : m_selected.name());
+        if (m_selected == null) {
+            Telemetry.log("Calibration/Step", "Pick a Calibration opmode (Utility) on the Driver Station");
+            Telemetry.log("Calibration/Instructions", "");
+            for (int i = 0; i < 4; i++) {
+                Telemetry.log("Calibration/Reading " + (i + 1), "");
+            }
+        } else {
+            m_selected.periodic();
+            Telemetry.log("Calibration/Step", m_selected.step());
+            Telemetry.log("Calibration/Instructions", m_selected.instructions());
+            for (int i = 0; i < 4; i++) {
+                Telemetry.log("Calibration/Reading " + (i + 1), m_selected.reading(i));
+            }
         }
         Telemetry.log("Calibration/Message", m_message);
         Telemetry.log("Drive/SysId Routine", m_sysId.routine().name());

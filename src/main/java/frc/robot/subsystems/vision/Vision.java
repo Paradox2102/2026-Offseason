@@ -8,7 +8,6 @@ import java.util.function.DoubleFunction;
 import org.photonvision.simulation.PhotonCameraSim;
 import org.photonvision.simulation.SimCameraProperties;
 import org.photonvision.simulation.VisionSystemSim;
-import org.wpilib.command2.SubsystemBase;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.filter.Debouncer.DebounceType;
@@ -23,6 +22,7 @@ import com.ctre.phoenix6.Utils;
 import frc.robot.constants.FieldConstants;
 import frc.robot.health.HealthMonitor;
 import frc.robot.subsystems.drive.Drive;
+import frc.robot.lib.commands.Periodics;
 
 /**
  * Four PhotonVision cameras that correct the drive's pose with AprilTags.
@@ -36,7 +36,7 @@ import frc.robot.subsystems.drive.Drive;
  * The robot sits flat on the floor, so a roll or pitch far from 0 means that camera's angles in
  * {@link VisionConstants} are wrong.
  */
-public class Vision extends SubsystemBase {
+public class Vision {
     private final Drive m_drive;
     private final List<VisionCamera> m_cameras = new ArrayList<>();
     private VisionSystemSim m_sim = null;
@@ -70,9 +70,10 @@ public class Vision extends SubsystemBase {
         if (RobotBase.isSimulation()) {
             setupSim();
         }
+        Periodics.register(this::periodic);
     }
 
-    @Override
+    /** Every loop, before the commands (registered with {@link Periodics}). */
     public void periodic() {
         var driveSim = m_drive.getSim();
         if (m_sim != null && driveSim != null) {

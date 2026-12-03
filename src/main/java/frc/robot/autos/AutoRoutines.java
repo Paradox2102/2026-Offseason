@@ -1,27 +1,29 @@
 package frc.robot.autos;
 
-import java.util.Set;
+import static org.wpilib.units.Units.Seconds;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.Commands;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Coroutine;
 import org.wpilib.math.controller.PIDController;
 import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.filter.Debouncer.DebounceType;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.telemetry.Telemetry;
 import org.wpilib.system.Timer;
-import org.wpilib.tunable.Selectable;
-import org.wpilib.tunable.TunableDouble;
-import org.wpilib.tunable.Tunables;
 import org.wpilib.util.Alert;
 import org.wpilib.util.Alert.Level;
 
-import bline.commands.FollowPathV2;
 import bline.field.FlippingUtil;
-import bline.following.DriveType;
 import bline.path.Path;
 import frc.robot.constants.FieldConstants;
+import frc.robot.lib.commands.Cmds;
 import frc.robot.lib.util.AlertPublisher;
 import frc.robot.subsystems.drive.Drive;
 import frc.robot.subsystems.intake.IntakeRack;
@@ -31,29 +33,40 @@ import frc.robot.subsystems.superstructure.Superstructure;
 import frc.robot.subsystems.superstructure.TrenchGuard;
 
 /**
- * The autonomous routines and the dashboard chooser ("Auto Selection").
+ * The autonomous routines. Each one is an Autonomous opmode in the Driver Station list (see
+ * {@link frc.robot.opmodes.OpModes}).
  *
  * <p>BLine follows a path made in the BLine editor (files in deploy/autos/paths). It sends a
  * robot-relative speed every loop; {@link Drive#driveRobotRelative} drives it closed loop.
+ *
+ * <p>Commands v3: a routine is one coroutine that awaits each step in turn. Each step holds its
+ * own mechanisms only while it runs (v2 needed asProxy() for that). A v3 sequence would hold the
+ * mechanisms of every step for its whole run, and a path event that needs one of them (the intake)
+ * would then interrupt the whole routine.
  */
 public class AutoRoutines {
     /*
      * BLine gains, from the BLine tuning guide. Tune in this order, one at a time, with the other
      * two at 0: translation on a 5 m straight path, rotation on a 0-to-90 degree path, then
      * cross-track with the robot started 0.25 m off the line and no pose reset.
-     * Each controller has its own object: BLine changes them (continuous input, tolerance, reset),
-     * so they must not be shared with other code.
      */
     private static final double kTranslationP = 2.0; // m/s per meter of path left
     private static final double kRotationP = 5.0; // rad/s per radian of heading error (1.0 turned 180 degrees in ~5 s; 3.0 trailed a turn by ~55 degrees)
     private static final double kCrossTrackP = 0.2; // m/s per meter off the line (6.0 made the robot snake)
 
-    private final Drive m_drive;
-    private final FollowPathV2.Builder m_builder;
-    private final Selectable<Command> m_chooser = new Selectable<>();
+    /** The routine every list starts with. */
+    public static final String kDoNothing = "Do nothing";
 
-    /** No ball sensor: a shoot event feeds this long, seconds. */
-    private final TunableDouble m_shootTime = Tunables.addDouble("Auto/Shoot Time s", 2.5);
+    private final Drive m_drive;
+    private final FollowPath m_follower;
+    private final AutoEvents m_events = new AutoEvents();
+    /** Routine bodies by name, in the order of the Driver Station list. */
+    private final Map<String, Supplier<Command>> m_routines = new LinkedHashMap<>();
+
+    /** No ball sensor: a shoot event feeds this long, seconds (Match Options on the DS). */
+    private DoubleSupplier m_shootTime = () -> 2.5;
+    /** Wait this long before the first move, seconds (Match Options on the DS). */
+    private DoubleSupplier m_startDelay = () -> 0.0;
     private final Command m_intakeEvent;
     private final Command m_prepareEvent;
     private final Command m_shootEvent;
@@ -78,45 +91,50 @@ public class AutoRoutines {
     public AutoRoutines(Drive drive, IntakeRack rack, IntakeRoller roller, Superstructure superstructure) {
         m_drive = drive;
         m_rack = rack;
+        m_superstructure = superstructure;
 
         /*
          * Events: a path can name an event at a point along it ("event_trigger" in the path file).
-         * When the robot passes that point, BLine starts the command registered for that name.
-         * The command does not stop when the path ends, so cancelEvents() stops them at the end
-         * of auto.
+         * When the robot passes that point, the auto starts the command registered for that name
+         * (see AutoEvents). It keeps running after the path ends, until the auto ends.
          */
-        m_intakeEvent = Commands.sequence(rack.extend(), roller.runIn())
-            .beforeStarting(() -> m_intakeEvents++).withName("Auto Intake");
-        m_prepareEvent = superstructure.prepare().withName("Auto Prepare");
-        m_superstructure = superstructure;
-        FollowPathV2.registerEventTrigger("intake", m_intakeEvent);
-        FollowPathV2.registerEventTrigger("prepare", m_prepareEvent);
+        Command intakeParts = Command.sequence(rack.extend(), roller.runIn()).named("Auto Intake Parts");
+        m_intakeEvent = Cmds.before("Auto Intake", () -> m_intakeEvents++, intakeParts);
+        m_prepareEvent = Cmds.wrap("Auto Prepare", superstructure.prepare(), () -> {}, () -> {});
         // Shoot on the move: from where the path says, once the robot is in our zone (outside it a
         // shot is a pass), until it is near a trench (there the trench rule stops the feed and
         // puts the hood down anyway).
-        m_shootEvent = countShot(Commands.waitUntil(() -> ShotCalculator.inOurZone(drive.getPose(), Drive.isRedAlliance()))
-            .andThen(superstructure.shoot().until(superstructure::isNearTrench))).withName("Auto Shoot");
-        FollowPathV2.registerEventTrigger("shoot", m_shootEvent);
+        Command shootInZone = Command.noRequirements(coroutine -> {
+            coroutine.waitUntil(() -> ShotCalculator.inOurZone(drive.getPose(), Drive.isRedAlliance()));
+            countShot();
+            coroutine.awaitAny(superstructure.shoot(),
+                Command.waitUntil(superstructure::isNearTrench).named("Near Trench"));
+        }).named("Auto Shoot");
+        m_shootEvent = shootInZone;
+        m_events.register("intake", m_intakeEvent);
+        m_events.register("prepare", m_prepareEvent);
+        m_events.register("shoot", m_shootEvent);
 
         // BLine flips a red path by turning it 180 degrees about the field center. Use the size
         // of the field we play on (its default is the welded field, 2-3 cm bigger than AndyMark).
         FlippingUtil.fieldSizeX = FieldConstants.kFieldLength;
         FlippingUtil.fieldSizeY = FieldConstants.kFieldWidth;
 
-        m_builder = new FollowPathV2.Builder(
-            DriveType.SWERVE,
+        m_follower = new FollowPath(
             drive,
             drive::getPose, // live: BLine reads the pose right after its reset
             drive::resetPose,
             drive::getRobotVelocity, // measured, robot-relative
             this::driveWithTrenchBrake,
-            new PIDController(kTranslationP, 0, 0),
-            new PIDController(kRotationP, 0, 0),
-            new PIDController(kCrossTrackP, 0, 0))
-            .withDefaultShouldFlip()
-            .withTelemetry(Telemetry.getTable("Auto/BLine"));
+            () -> new PIDController[] {
+                new PIDController(kTranslationP, 0, 0),
+                new PIDController(kRotationP, 0, 0),
+                new PIDController(kCrossTrackP, 0, 0)},
+            Drive::isRedAlliance,
+            Telemetry.getTable("Auto/BLine"),
+            m_events);
 
-        m_chooser.addDefault("Do nothing", Commands.none().withName("Do nothing"));
+        add(kDoNothing, () -> Cmds.none(kDoNothing));
         /*
          * Right trench, two bump trips (user, 2026-10-22). Start in the right trench lane, on the
          * starting line (a robot must start overlapping it: x 3.98-4.03), the intake facing the
@@ -149,42 +167,53 @@ public class AutoRoutines {
          */
         add("Right trench x2, shoot on the move", () -> trenchShootOnTheMove("right"));
         add("Left trench x2, shoot on the move", () -> trenchShootOnTheMove("left"));
+    }
 
-        Tunables.publish("Auto Selection", m_chooser);
+    /** The Match Options on the DS: start delay and shoot time, seconds. */
+    public void setOptions(DoubleSupplier startDelay, DoubleSupplier shootTime) {
+        m_startDelay = startDelay;
+        m_shootTime = shootTime;
+    }
+
+    private void add(String name, Supplier<Command> routine) {
+        m_routines.put(name, routine);
+    }
+
+    /** The routine names, in the order of the Driver Station list ("Do nothing" first). */
+    public List<String> names() {
+        return new ArrayList<>(m_routines.keySet());
     }
 
     /**
-     * A routine is made fresh each time from a supplier: in Commands v2 a command that is put in a
-     * group cannot be used again, so a routine made once would only run once.
-     *
-     * <p>Requirements: a deferred command holds only the subsystems it is given, not those of the
-     * commands inside it. The routine holds the drive (the path follower drives). Every other
-     * command in it (intake, shoot) runs as a proxy ({@code asProxy()}): the scheduler starts it
-     * on its own, so it holds its subsystems while it runs and a default command (the hood's
-     * stow) cannot take them. The routine must not hold those subsystems itself: the path events
-     * (intake, prepare) use them too, and an event that takes a subsystem from the routine would
-     * cancel the whole routine.
+     * The command for the routine {@code name}, to schedule when auto starts: the start delay,
+     * then the routine, with its path events. It runs until the auto ends (the opmode cancels it).
      */
-    private void add(String name, Supplier<Command> routine) {
-        m_chooser.add(name, Commands.defer(routine, Set.of(m_drive))
-            .beforeStarting(() -> {
-                m_noTrenchAlert.set(false);
-                m_trenchBrakes = 0;
-                m_routineStart = Timer.getTimestamp();
-                m_routineTime = Double.NaN;
-                m_intakeEvents = 0;
-                m_shootEvents = 0;
-                m_lastShotStart = Double.NaN;
-            })
-            .finallyDo(() -> m_routineTime = Timer.getTimestamp() - m_routineStart)
-            .withName(name));
+    public Command routine(String name) {
+        var body = m_routines.get(name);
+        if (body == null) {
+            throw new IllegalArgumentException("No auto routine \"" + name + "\"");
+        }
+        Command steps = Command.noRequirements(coroutine -> {
+            m_noTrenchAlert.set(false);
+            m_trenchBrakes = 0;
+            m_routineStart = Timer.getTimestamp();
+            m_routineTime = Double.NaN;
+            m_intakeEvents = 0;
+            m_shootEvents = 0;
+            m_lastShotStart = Double.NaN;
+            double delay = Math.max(0, m_startDelay.getAsDouble());
+            if (delay > 0) {
+                coroutine.wait(Seconds.of(delay));
+            }
+            coroutine.await(body.get());
+            m_routineTime = Timer.getTimestamp() - m_routineStart;
+        }).whenCanceled(() -> m_routineTime = Timer.getTimestamp() - m_routineStart).named(name + " Steps");
+        return m_events.root(name, steps, m_drive);
     }
 
-    /** Stop the event commands (intake, shoot) that are still running. Call when auto ends. */
-    public void cancelEvents() {
-        m_intakeEvent.cancel();
-        m_prepareEvent.cancel();
-        m_shootEvent.cancel();
+    /** The path events (tests). */
+    public AutoEvents events() {
+        return m_events;
     }
 
     /**
@@ -210,6 +239,7 @@ public class AutoRoutines {
         Telemetry.log("Auto/Intake Events", m_intakeEvents);
         Telemetry.log("Auto/Shots", m_shootEvents);
         Telemetry.log("Auto/Last Shot Start s", m_lastShotStart);
+        Telemetry.log("Auto/Event Problem", m_events.lastProblem());
     }
 
     /** For the sim test: how long the last routine took (NaN while one runs), and the event counts. */
@@ -218,22 +248,22 @@ public class AutoRoutines {
             m_routineTime, m_intakeEvents, m_shootEvents, m_lastShotStart, m_trenchBrakes);
     }
 
-    /** Shoot (as a proxy: see {@link #add}) until auto ends. */
-    private Command shoot() {
-        return countShot(m_superstructure.shoot().asProxy());
+    private void countShot() {
+        m_shootEvents++;
+        m_lastShotStart = Timer.getTimestamp() - m_routineStart;
     }
 
-    /** Shoot for the dashboard's shoot time (no ball sensor). */
-    private Command shootFor() {
-        return countShot(m_superstructure.shoot().asProxy()
-            .raceWith(Commands.defer(() -> Commands.waitSeconds(m_shootTime.get()), Set.of())));
+    /** Shoot until auto ends. */
+    private void shoot(Coroutine coroutine) {
+        countShot();
+        coroutine.await(m_superstructure.shoot());
     }
 
-    private Command countShot(Command shoot) {
-        return shoot.beforeStarting(() -> {
-            m_shootEvents++;
-            m_lastShotStart = Timer.getTimestamp() - m_routineStart;
-        });
+    /** Shoot for the Match Options' shoot time (no ball sensor). */
+    private void shootFor(Coroutine coroutine) {
+        countShot();
+        coroutine.awaitAny(m_superstructure.shoot(),
+            Command.waitFor(Seconds.of(m_shootTime.getAsDouble())).named("Shoot Time"));
     }
 
     /**
@@ -247,17 +277,18 @@ public class AutoRoutines {
      * going out and feeds once it is out, so the preload can still score.
      */
     private Command trenchAndBump(String side) {
-        return Commands.sequence(
-            startAt(side + "-trench-1"),
-            waitForIntake(),
-            Commands.either(
-                Commands.sequence(
-                    follow(side + "-trench-1", false),
-                    shootFor(),
-                    follow(side + "-trench-2", false),
-                    shoot()), // until auto ends
-                noTrenchFallback(side),
-                m_rack::isExtended));
+        return Command.noRequirements(coroutine -> {
+            startAt(side + "-trench-1");
+            waitForIntake(coroutine);
+            if (m_rack.isExtended()) {
+                coroutine.await(follow(side + "-trench-1"));
+                shootFor(coroutine);
+                coroutine.await(follow(side + "-trench-2"));
+                shoot(coroutine); // until auto ends
+            } else {
+                noTrenchFallback(coroutine, side);
+            }
+        }).named("Trench + bump " + side);
     }
 
     /**
@@ -271,62 +302,55 @@ public class AutoRoutines {
      * lane and shoot.
      */
     private Command trenchShootOnTheMove(String side) {
-        Command route = Commands.sequence(
-            Commands.parallel(m_rack.extend().asProxy(), follow(side + "-trench-sotm-1", false)),
+        Command route = Command.noRequirements(coroutine -> {
+            coroutine.awaitAll(m_rack.extend(), follow(side + "-trench-sotm-1"));
             // Path 1 ends stopped in the lane, and path 2 goes straight under the arm from there:
             // end the shot now, so the hood comes down while the robot is stopped. The trench
             // guard's own "near" comes only as path 2 starts, and the trench brake then held the
             // robot ~0.25 s for the hood.
-            Commands.runOnce(m_shootEvent::cancel),
-            follow(side + "-trench-sotm-2", false),
-            shoot()); // until auto ends
-        var stuckFor = new Debouncer(kStuckTime, DebounceType.RISING);
-        Command stuck = Commands.waitSeconds(kIntakeWait)
-            .andThen(Commands.runOnce(() -> stuckFor.calculate(false)))
-            .andThen(Commands.waitUntil(() -> stuckFor.calculate(m_brakeHolding && !m_rack.isExtended())));
-        return Commands.sequence(
-            startAt(side + "-trench-sotm-1"),
-            Commands.race(route, stuck),
-            Commands.runOnce(() -> m_noTrenchAlert.set(true)),
-            follow(side + "-trench-sotm-fallback", false),
-            shoot()); // until auto ends
+            coroutine.scheduler().cancel(m_shootEvent);
+            coroutine.await(follow(side + "-trench-sotm-2"));
+            shoot(coroutine); // until auto ends
+        }).named("Trench SOTM route " + side);
+        Command stuck = Command.noRequirements(coroutine -> {
+            var stuckFor = new Debouncer(kStuckTime, DebounceType.RISING);
+            coroutine.wait(Seconds.of(kIntakeWait));
+            stuckFor.calculate(false);
+            coroutine.waitUntil(() -> stuckFor.calculate(m_brakeHolding && !m_rack.isExtended()));
+        }).named("Trench SOTM stuck " + side);
+        return Command.noRequirements(coroutine -> {
+            startAt(side + "-trench-sotm-1");
+            coroutine.awaitAny(route, stuck);
+            m_noTrenchAlert.set(true);
+            coroutine.await(follow(side + "-trench-sotm-fallback"));
+            shoot(coroutine); // until auto ends
+        }).named("Trench x2 SOTM " + side);
     }
 
     /** Intake out, and wait until it is fully out (or {@link #kIntakeWait}). */
-    private Command waitForIntake() {
-        return m_rack.extend().asProxy()
-            .andThen(Commands.waitUntil(m_rack::isExtended))
-            .withTimeout(kIntakeWait);
+    private void waitForIntake(Coroutine coroutine) {
+        Command extendAndWait = Command.noRequirements(inner -> {
+            inner.await(m_rack.extend());
+            inner.waitUntil(m_rack::isExtended);
+        }).named("Wait For Intake");
+        coroutine.awaitAny(extendAndWait, Command.waitFor(Seconds.of(kIntakeWait)).named("Intake Wait Limit"));
     }
 
     /** The intake did not get out: back away from the trench along the lane and shoot. */
-    private Command noTrenchFallback(String side) {
-        return Commands.sequence(
-            Commands.runOnce(() -> m_noTrenchAlert.set(true)),
-            follow(side + "-trench-fallback", false),
-            shoot()); // until auto ends
+    private void noTrenchFallback(Coroutine coroutine, String side) {
+        m_noTrenchAlert.set(true);
+        coroutine.await(follow(side + "-trench-fallback"));
+        shoot(coroutine); // until auto ends
     }
 
     /** Set the pose to a path's first point (flipped for red), without moving. */
-    private Command startAt(String pathName) {
-        return Commands.runOnce(() -> {
-            var path = new Path(pathName).setFlipped(Drive.isRedAlliance());
-            m_drive.resetPose(path.getStartPose());
-        });
+    private void startAt(String pathName) {
+        var path = new Path(pathName).setFlipped(Drive.isRedAlliance());
+        m_drive.resetPose(path.getStartPose());
     }
 
-    /** Follow one path. {@code resetPose}: start by setting the pose to the path's first point. */
-    private Command follow(String pathName, boolean resetPose) {
-        var command = m_builder.build(new Path(pathName));
-        return resetPose ? command.withPoseReset() : command;
-    }
-
-    /** The auto used when nobody picks one on the dashboard. */
-    public void setDefault(String name) {
-        m_chooser.setDefault(name);
-    }
-
-    public Command getSelected() {
-        return m_chooser.getSelected();
+    /** Follow one path (no pose reset: {@link #startAt} sets the pose). */
+    private Command follow(String pathName) {
+        return m_follower.follow(pathName, new Path(pathName), false);
     }
 }

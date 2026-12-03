@@ -4,11 +4,12 @@
 
 package frc.robot;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
 import org.wpilib.driverstation.DriverStation;
 import org.wpilib.driverstation.MatchState;
-import org.wpilib.framework.TimedRobot;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.driverstation.DriverStationDisplay;
+import org.wpilib.driverstation.RobotState;
+import org.wpilib.framework.OpModeRobot;
 import org.wpilib.hardware.power.PowerDistribution;
 import org.wpilib.hardware.power.PowerDistribution.ModuleType;
 import org.wpilib.math.geometry.Pose2d;
@@ -37,9 +38,20 @@ import frc.robot.subsystems.shooter.ShooterConstants;
 import frc.robot.sim.SimCalibrationTest;
 import frc.robot.sim.SimSmokeTest;
 import frc.robot.sim.SimSotmTest;
+import frc.robot.lib.commands.AlwaysLoop;
+import frc.robot.lib.commands.Periodics;
+import frc.robot.opmodes.OpModes;
 
-public class Robot extends TimedRobot {
-    private Command m_autonomousCommand;
+/**
+ * The robot program: an opmode robot (WPILib 2027). The Driver Station lists the opmodes
+ * ({@link OpModes}); pick one, then enable.
+ *
+ * <p>Each loop: the mechanisms' periodic() ({@link Periodics}), the buttons that work while
+ * disabled ({@link AlwaysLoop}), the Commands v3 scheduler (only while enabled: v3 does not stop
+ * commands at disable by itself, so Robot cancels them all then), the Driver Station features and
+ * telemetry.
+ */
+public class Robot extends OpModeRobot {
     private final RobotContainer m_robotContainer;
     private SimSmokeTest m_smokeTest = null;
     private SimSotmTest m_sotmTest = null;
@@ -90,6 +102,8 @@ public class Robot extends TimedRobot {
         /* watch CAN buses, devices, battery and cameras; see health/HealthMonitor.java */
         HealthMonitor.registerDrivetrain(Subsystems.m_drive);
         HealthMonitor.start();
+
+        OpModes.register(this, m_robotContainer);
     }
 
     @Override
@@ -98,13 +112,28 @@ public class Robot extends TimedRobot {
         SignalLogger.writeDoubleArray("PDH/ChannelCurrents", m_pdh.getAllCurrents(), "A");
         SignalLogger.writeDouble("PDH/Voltage", m_pdh.getVoltage(), "V");
         HealthMonitor.periodic();
-        CommandScheduler.getInstance().run();
+        Periodics.run();
+        AlwaysLoop.poll();
+        if (RobotState.isEnabled()) {
+            Scheduler.getDefault().run();
+        }
         m_robotContainer.periodic();
 
         Telemetry.log("Match Time", MatchState.getMatchTime());
         m_posePublisher.set(Subsystems.m_drive.getPose());
         m_componentPublisher.set(componentPoses());
         AlertPublisher.publish();
+        DriverStationDisplay.updateLines();
+    }
+
+    /**
+     * Commands v3 keeps commands running while disabled (motors are off, but the commands' state
+     * goes on). Commands v2 stopped them at disable, and this robot is built for that: stop them
+     * all. Default commands start again at the next enable.
+     */
+    @Override
+    public void disabledInit() {
+        Scheduler.getDefault().cancelAll();
     }
 
     /**
@@ -132,32 +161,6 @@ public class Robot extends TimedRobot {
         double slope = Math.toRadians(IntakeConstants.kRackSlopeDeg);
         Pose3d intake = new Pose3d(-back * Math.cos(slope), 0, back * Math.sin(slope), Rotation3d.ZERO);
         return new Pose3d[] {turret, hood, intake};
-    }
-
-    @Override
-    public void autonomousInit() {
-        if (m_robotContainer.getFuelSim() != null) {
-            m_robotContainer.getFuelSim().reset(); // a match starts with the staged fuel and the preload
-        }
-        m_autonomousCommand = m_robotContainer.getAutonomousCommand();
-        if (m_autonomousCommand != null) {
-            CommandScheduler.getInstance().schedule(m_autonomousCommand);
-        }
-    }
-
-    @Override
-    public void autonomousExit() {
-        // Commands started by path events (intake, shoot) outlive their path: stop them too.
-        m_robotContainer.cancelAutoEvents();
-    }
-
-    @Override
-    public void teleopInit() {
-        // In a match the robot goes through disabled, which ends the auto. In practice it can go
-        // straight from auto to teleop, so stop the auto here too.
-        if (m_autonomousCommand != null) {
-            CommandScheduler.getInstance().cancel(m_autonomousCommand);
-        }
     }
 
     @Override

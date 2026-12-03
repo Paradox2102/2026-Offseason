@@ -3,8 +3,8 @@ package frc.robot.sim;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Pose2d;
@@ -139,15 +139,16 @@ public class SimSotmTest {
             return;
         }
         if (m_index < 0 && !org.wpilib.driverstation.RobotState.isEnabled()) {
+            SimDs.select(RobotMode.TELEOPERATED, "Match");
             DriverStationSim.setEnabled(true);
             DriverStationSim.notifyNewData();
             return;
         }
         if (m_index < 0) {
             // First: intake out (a shot needs it), flywheel spun up.
-            CommandScheduler.getInstance().schedule(m_container.getIntakeRack().extend());
+            Scheduler.getDefault().schedule(m_container.getIntakeRack().extend());
             m_prepare = m_container.getSuperstructure().prepare();
-            CommandScheduler.getInstance().schedule(m_prepare);
+            Scheduler.getDefault().schedule(m_prepare);
             next();
             return;
         }
@@ -158,7 +159,7 @@ public class SimSotmTest {
         var field = m_container.getFuelSim().getField();
         if (m_phase == 0 && t > kSetup) {
             m_driveCommand = DriveCommands.driveAt(m_drive, () -> run.velocity().apply(m_drive.getPose()), run.omega(), Rotation2d.ZERO);
-            CommandScheduler.getInstance().schedule(m_driveCommand);
+            Scheduler.getDefault().schedule(m_driveCommand);
             m_phase = 1;
             m_timer.reset();
         } else if (m_phase == 1 && t > kAccelerate) {
@@ -166,7 +167,7 @@ public class SimSotmTest {
             m_shotsAtStart = field.shots();
             m_scoredAtStart = field.scored(false);
             m_shoot = m_container.getSuperstructure().shoot();
-            CommandScheduler.getInstance().schedule(m_shoot);
+            Scheduler.getDefault().schedule(m_shoot);
             m_phase = 2;
             m_timer.reset();
         } else if (m_phase == 2) {
@@ -192,10 +193,10 @@ public class SimSotmTest {
                     m_container.getFeeder().isFeeding());
             }
             if (t > run.seconds() - kAccelerate) {
-                CommandScheduler.getInstance().cancel(m_shoot);
-                CommandScheduler.getInstance().cancel(m_driveCommand);
+                Scheduler.getDefault().cancel(m_shoot);
+                Scheduler.getDefault().cancel(m_driveCommand);
                 m_prepare = m_container.getSuperstructure().prepare();
-                CommandScheduler.getInstance().schedule(m_prepare);
+                Scheduler.getDefault().schedule(m_prepare);
                 m_phase = 3;
                 m_timer.reset();
             }

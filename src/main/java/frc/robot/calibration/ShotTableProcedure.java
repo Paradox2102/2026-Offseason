@@ -1,8 +1,7 @@
 package frc.robot.calibration;
 
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.button.CommandGamepad;
-import org.wpilib.command2.button.Trigger;
+import org.wpilib.command3.button.CommandGamepad;
+import frc.robot.lib.commands.OpModeBindings;
 import org.wpilib.tunable.TunableDouble;
 import org.wpilib.tunable.Tunables;
 
@@ -56,20 +55,20 @@ public class ShotTableProcedure extends Procedure {
     }
 
     @Override
-    void bind(CommandGamepad pad, Trigger active) {
-        pad.dpadUp().and(active).onTrue(Commands.runOnce(() -> jogFlywheel(pad.rightBumper().getAsBoolean() ? kFlywheelBigStep : kFlywheelStep)));
-        pad.dpadDown().and(active).onTrue(Commands.runOnce(() -> jogFlywheel(pad.rightBumper().getAsBoolean() ? -kFlywheelBigStep : -kFlywheelStep)));
-        pad.dpadRight().and(active).onTrue(Commands.runOnce(() -> jogHood(pad.rightBumper().getAsBoolean() ? kHoodBigStep : kHoodStep)));
-        pad.dpadLeft().and(active).onTrue(Commands.runOnce(() -> jogHood(pad.rightBumper().getAsBoolean() ? -kHoodBigStep : -kHoodStep)));
-        pad.rightTrigger().and(active).whileTrue(shoot());
-        pad.faceDown().and(active).onTrue(Commands.runOnce(this::record));
-        pad.faceRight().and(active).onTrue(Commands.runOnce(this::deleteNearest));
-        pad.faceLeft().and(active).onTrue(Commands.runOnce(this::fromTable));
+    void bind(CommandGamepad pad, OpModeBindings b) {
+        b.onPress(pad.dpadUp(), () -> jogFlywheel(pad.rightBumper().getAsBoolean() ? kFlywheelBigStep : kFlywheelStep));
+        b.onPress(pad.dpadDown(), () -> jogFlywheel(pad.rightBumper().getAsBoolean() ? -kFlywheelBigStep : -kFlywheelStep));
+        b.onPress(pad.dpadRight(), () -> jogHood(pad.rightBumper().getAsBoolean() ? kHoodBigStep : kHoodStep));
+        b.onPress(pad.dpadLeft(), () -> jogHood(pad.rightBumper().getAsBoolean() ? -kHoodBigStep : -kHoodStep));
+        b.whileTrue(pad.rightTrigger(), shoot());
+        b.onPress(pad.faceDown(), this::record);
+        b.onPress(pad.faceRight(), this::deleteNearest);
+        b.onPress(pad.faceLeft(), this::fromTable);
     }
 
     /** The shot with the jogged flywheel speed and hood angle (the turret aims by itself). */
-    public org.wpilib.command2.Command shoot() {
-        return m_superstructure.shootWith(this::flywheelRps, this::hoodDeg).withName("Calibration Shot");
+    public org.wpilib.command3.Command shoot() {
+        return m_superstructure.shootWith(this::flywheelRps, this::hoodDeg);
     }
 
     /** Distance to the hub: typed, or from the pose. */

@@ -42,6 +42,17 @@ public final class AlertPublisher {
             .toArray(String[]::new);
     }
 
+    /** Text of every active alert, the most severe first (HIGH, MEDIUM, LOW). */
+    public static synchronized java.util.List<String> activeAll() {
+        var all = new ArrayList<String>();
+        for (Level level : new Level[] {Level.HIGH, Level.MEDIUM, Level.LOW}) {
+            for (String group : s_groups.keySet()) {
+                all.addAll(java.util.Arrays.asList(active(group, level)));
+            }
+        }
+        return all;
+    }
+
     /** Call once per loop. */
     public static synchronized void publish() {
         for (String group : s_groups.keySet()) {

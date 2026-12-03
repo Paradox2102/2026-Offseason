@@ -13,8 +13,9 @@ import com.ctre.phoenix6.swerve.SwerveDrivetrain.SwerveDriveState;
 import com.ctre.phoenix6.swerve.SwerveModule;
 import com.ctre.phoenix6.swerve.SwerveRequest;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.Commands;
+import org.wpilib.command3.Command;
+import org.wpilib.system.Timer;
+import frc.robot.lib.commands.Cmds;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.filter.Debouncer.DebounceType;
@@ -203,7 +204,7 @@ public final class SwerveHealth {
 
             boolean clocking = speedRatio[i] < m_clockingSpeedRatio.get();
             m_clockingAlerts[i].update(clocking, String.format(
-                "%s wheel at %.0f%% of the others' speed while driving straight: steer encoder probably clocked wrong (run Pit/Swerve Self-Test)",
+                "%s wheel at %.0f%% of the others' speed while driving straight: steer encoder probably clocked wrong (run the Utility opmode Swerve self-test)",
                 c, speedRatio[i] * 100));
 
             boolean wheelSpeed = !clocking && Math.abs(speedRatio[i] - 1) > m_wheelSpeedLimit.get();
@@ -368,25 +369,31 @@ public final class SwerveHealth {
         SwerveRequest.RobotCentric spin = new SwerveRequest.RobotCentric(); // no deadband
         SelfTestState test = new SelfTestState(drive.getModules().length);
 
-        return Commands.sequence(
+        Runnable stop = () -> drive.setControl(new SwerveRequest.RobotCentric()); // zero speed: Idle sends no command at all
+        return Command.requiring(drive).executing(coroutine -> {
             // 1 s for the modules to turn to the spin angles
-            Commands.run(() -> drive.setControl(spin.withRotationalRate(k_rate)), drive).withTimeout(1.0),
-            Commands.runOnce(() -> test.start(drive.getStateCopy())),
-            Commands.run(() -> {
+            double start = Timer.getTimestamp();
+            while (Timer.getTimestamp() - start < 1.0) {
+                drive.setControl(spin.withRotationalRate(k_rate));
+                coroutine.yield();
+            }
+            test.start(drive.getStateCopy());
+            start = Timer.getTimestamp();
+            while (Math.abs(test.turned) < 2 * Math.PI && Timer.getTimestamp() - start < 15.0) {
                 drive.setControl(spin.withRotationalRate(k_rate));
                 test.update(drive.getStateCopy());
-            }, drive).until(() -> Math.abs(test.turned) >= 2 * Math.PI).withTimeout(15.0),
-            Commands.runOnce(() -> test.finish(drive.getStateCopy(), drive.getModuleLocations()))
-        ).finallyDo(() -> drive.setControl(new SwerveRequest.RobotCentric())) // zero speed: Idle sends no command at all
-         .withName("Swerve Self-Test");
+                coroutine.yield();
+            }
+            test.finish(drive.getStateCopy(), drive.getModuleLocations());
+            stop.run();
+        }).whenCanceled(stop).named("Swerve Self-Test");
     }
 
     /** Point every wheel straight ahead, for a quick visual check that the modules are clocked right. */
     public static Command wheelsForward(Drive drive) {
         SwerveRequest.PointWheelsAt point = new SwerveRequest.PointWheelsAt().withModuleDirection(Rotation2d.ZERO);
-        return Commands.run(() -> drive.setControl(point), drive)
-            .finallyDo(() -> drive.setControl(new SwerveRequest.RobotCentric()))
-            .withName("Wheels Forward");
+        return Cmds.runEnd("Wheels Forward", () -> drive.setControl(point),
+            () -> drive.setControl(new SwerveRequest.RobotCentric()), drive);
     }
 
     /** The numbers that the self-test collects. */

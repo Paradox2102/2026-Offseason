@@ -4,8 +4,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.Commands;
+import org.wpilib.command3.Command;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
@@ -18,6 +17,7 @@ import com.ctre.phoenix6.swerve.SwerveRequest.ForwardPerspectiveValue;
 import com.ctre.phoenix6.swerve.SwerveRequest.TargetDirectionPerspectiveValue;
 
 import frc.robot.constants.FieldConstants;
+import frc.robot.lib.commands.Cmds;
 import frc.robot.lib.util.JoystickShaping;
 import frc.robot.subsystems.drive.Drive;
 import frc.robot.subsystems.drive.DriveConstants;
@@ -34,11 +34,26 @@ import frc.robot.subsystems.drive.HeadingHold;
 public final class DriveCommands {
     private DriveCommands() {}
 
+    /**
+     * The fraction of full speed the sticks give (drive and turn): 1 in the "Match" teleop, 0.5 in
+     * "Practice". Set by the teleop opmode.
+     */
+    private static volatile double s_speedScale = 1.0;
+
+    public static void setSpeedScale(double scale) {
+        s_speedScale = Math.clamp(scale, 0.1, 1.0);
+    }
+
+    public static double getSpeedScale() {
+        return s_speedScale;
+    }
+
     /** Shaped field speeds from the sticks: {vx m/s, vy m/s}. */
     private static double[] translation(DoubleSupplier leftY, DoubleSupplier leftX) {
         double x = JoystickShaping.shape(-leftY.getAsDouble(), DriveConstants.kStickDeadband, DriveConstants.kTranslationExponent);
         double y = JoystickShaping.shape(-leftX.getAsDouble(), DriveConstants.kStickDeadband, DriveConstants.kTranslationExponent);
-        return new double[] {x * DriveConstants.kMaxSpeed, y * DriveConstants.kMaxSpeed};
+        double max = DriveConstants.kMaxSpeed * s_speedScale;
+        return new double[] {x * max, y * max};
     }
 
     private static SwerveRequest.FieldCentric fieldCentric() {
@@ -69,22 +84,26 @@ public final class DriveCommands {
         var holding = facingAngle(TargetDirectionPerspectiveValue.BlueAlliance);
         var hold = new HeadingHold(DriveConstants.kHeadingHoldRateThreshold);
 
-        return drive.run(() -> {
-            double[] v = translation(leftY, leftX);
-            double turn = JoystickShaping.shape(-rightX.getAsDouble(), DriveConstants.kStickDeadband, DriveConstants.kRotationExponent)
-                * DriveConstants.kMaxAngularRate;
-            var driveType = openLoop.getAsBoolean() ? DriveRequestType.OpenLoopVoltage : DriveRequestType.Velocity;
-            boolean translating = Math.hypot(v[0], v[1]) > DriveConstants.kHeadingHoldMinSpeed;
+        return Command.requiring(drive).executing(coroutine -> {
+            hold.reset();
+            while (true) {
+                double[] v = translation(leftY, leftX);
+                double turn = JoystickShaping.shape(-rightX.getAsDouble(), DriveConstants.kStickDeadband, DriveConstants.kRotationExponent)
+                    * DriveConstants.kMaxAngularRate * s_speedScale;
+                var driveType = openLoop.getAsBoolean() ? DriveRequestType.OpenLoopVoltage : DriveRequestType.Velocity;
+                boolean translating = Math.hypot(v[0], v[1]) > DriveConstants.kHeadingHoldMinSpeed;
 
-            var held = hold.update(turn, drive.getRobotVelocity().omega, drive.getHeading(), translating);
-            if (held.isPresent()) {
-                drive.setControl(holding.withVelocityX(v[0]).withVelocityY(v[1])
-                    .withTargetDirection(held.get()).withDriveRequestType(driveType));
-            } else {
-                drive.setControl(turning.withVelocityX(v[0]).withVelocityY(v[1])
-                    .withRotationalRate(turn).withDriveRequestType(driveType));
+                var held = hold.update(turn, drive.getRobotVelocity().omega, drive.getHeading(), translating);
+                if (held.isPresent()) {
+                    drive.setControl(holding.withVelocityX(v[0]).withVelocityY(v[1])
+                        .withTargetDirection(held.get()).withDriveRequestType(driveType));
+                } else {
+                    drive.setControl(turning.withVelocityX(v[0]).withVelocityY(v[1])
+                        .withRotationalRate(turn).withDriveRequestType(driveType));
+                }
+                coroutine.yield();
             }
-        }).beforeStarting(hold::reset).withName("Teleop Drive");
+        }).withPriority(-1).named("Teleop Drive");
     }
 
     /**
@@ -93,10 +112,10 @@ public final class DriveCommands {
      */
     public static Command snapTo(Drive drive, DoubleSupplier leftY, DoubleSupplier leftX, Rotation2d target) {
         var request = facingAngle(TargetDirectionPerspectiveValue.UseForwardPerspective);
-        return drive.run(() -> {
+        return Cmds.loop("Snap " + Math.round(target.getDegrees()), () -> {
             double[] v = translation(leftY, leftX);
             drive.setControl(request.withVelocityX(v[0]).withVelocityY(v[1]).withTargetDirection(target));
-        }).withName("Snap " + Math.round(target.getDegrees()));
+        }, drive);
     }
 
     /**
@@ -108,13 +127,15 @@ public final class DriveCommands {
     public static Command snapToNearestQuarterTurn(Drive drive, DoubleSupplier leftY, DoubleSupplier leftX) {
         var request = facingAngle(TargetDirectionPerspectiveValue.BlueAlliance);
         var target = new Rotation2d[] {Rotation2d.ZERO};
-        return drive.startRun(() -> {
+        return Command.requiring(drive).executing(coroutine -> {
             target[0] = nearestQuarterTurn(drive.getHeading());
             Telemetry.log("Drive/Snap Target deg", target[0].getDegrees());
-        }, () -> {
-            double[] v = translation(leftY, leftX);
-            drive.setControl(request.withVelocityX(v[0]).withVelocityY(v[1]).withTargetDirection(target[0]));
-        }).withName("Snap Nearest 90");
+            while (true) {
+                double[] v = translation(leftY, leftX);
+                drive.setControl(request.withVelocityX(v[0]).withVelocityY(v[1]).withTargetDirection(target[0]));
+                coroutine.yield();
+            }
+        }).named("Snap Nearest 90");
     }
 
     /** The multiple of 90 degrees nearest {@code heading} (field frame). */
@@ -130,24 +151,24 @@ public final class DriveCommands {
     public static Command driveAt(Drive drive, Supplier<Translation2d> fieldVelocity, double omega, Rotation2d heading) {
         var turning = fieldCentric().withForwardPerspective(ForwardPerspectiveValue.BlueAlliance);
         var holding = facingAngle(TargetDirectionPerspectiveValue.BlueAlliance);
-        return drive.run(() -> {
+        return Cmds.loop("Drive At", () -> {
             var v = fieldVelocity.get();
             if (omega != 0) {
                 drive.setControl(turning.withVelocityX(v.getX()).withVelocityY(v.getY()).withRotationalRate(omega));
             } else {
                 drive.setControl(holding.withVelocityX(v.getX()).withVelocityY(v.getY()).withTargetDirection(heading));
             }
-        }).withName("Drive At");
+        }, drive);
     }
 
     /** Drive with the sticks while the robot front points at our hub. */
     public static Command faceHub(Drive drive, DoubleSupplier leftY, DoubleSupplier leftX) {
         var request = facingAngle(TargetDirectionPerspectiveValue.BlueAlliance);
-        return drive.run(() -> {
+        return Cmds.loop("Face Hub", () -> {
             double[] v = translation(leftY, leftX);
             drive.setControl(request.withVelocityX(v[0]).withVelocityY(v[1])
                 .withTargetDirection(angleToHub(drive.getPose(), Drive.isRedAlliance())));
-        }).withName("Face Hub");
+        }, drive);
     }
 
     /**
@@ -161,11 +182,28 @@ public final class DriveCommands {
     /** Wheels in an X: hard to push. Hold the button to keep it. */
     public static Command xLock(Drive drive) {
         var brake = new SwerveRequest.SwerveDriveBrake().withSteerRequestType(SteerRequestType.MotionMagicExpo);
-        return drive.applyRequest(() -> brake).withName("X-Lock");
+        return drive.applyRequest("X-Lock", () -> brake);
     }
 
-    /** Set the gyro so the robot's present heading is "away from the driver". */
+    /**
+     * Set the gyro so the robot's present heading is "away from the driver". It holds the drive
+     * for one loop, so the drive command restarts after it and its heading hold forgets the old
+     * heading (which would otherwise turn the robot back). While disabled no command runs: use
+     * {@link #resetHeadingNow}.
+     */
     public static Command resetHeading(Drive drive) {
-        return Commands.runOnce(drive::seedFieldCentric, drive).ignoringDisable(true).withName("Reset Heading");
+        return Cmds.once("Reset Heading", drive::seedFieldCentric, drive);
+    }
+
+    /**
+     * The driver's reset button: a command while enabled (see {@link #resetHeading}); while
+     * disabled, at once.
+     */
+    public static void resetHeadingNow(Drive drive) {
+        if (org.wpilib.driverstation.RobotState.isEnabled()) {
+            org.wpilib.command3.Scheduler.getDefault().schedule(resetHeading(drive));
+        } else {
+            drive.seedFieldCentric();
+        }
     }
 }

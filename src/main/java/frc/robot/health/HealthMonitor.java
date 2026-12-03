@@ -15,7 +15,8 @@ import com.ctre.phoenix6.swerve.SwerveDrivetrain;
 import com.ctre.phoenix6.swerve.SwerveModule;
 
 import org.photonvision.PhotonCamera;
-import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.command3.SchedulerEvent;
 import org.wpilib.driverstation.DriverStationErrors;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.hardware.bus.CANPort;
@@ -94,12 +95,18 @@ public final class HealthMonitor {
         }
 
         // Log every command, so a match log shows what the robot was trying to do.
-        CommandScheduler.getInstance().onCommandInitialize(
-            command -> SignalLogger.writeString("Health/Commands/Started", command.getName()));
-        CommandScheduler.getInstance().onCommandFinish(
-            command -> SignalLogger.writeString("Health/Commands/Finished", command.getName()));
-        CommandScheduler.getInstance().onCommandInterrupt(
-            command -> SignalLogger.writeString("Health/Commands/Interrupted", command.getName()));
+        Scheduler.getDefault().addEventListener(event -> {
+            switch (event) {
+                case SchedulerEvent.Scheduled e -> SignalLogger.writeString("Health/Commands/Started", e.command().name());
+                case SchedulerEvent.Completed e -> SignalLogger.writeString("Health/Commands/Finished", e.command().name());
+                case SchedulerEvent.CompletedWithError e -> SignalLogger.writeString("Health/Commands/Failed",
+                    e.command().name() + ": " + e.error());
+                case SchedulerEvent.Canceled e -> SignalLogger.writeString("Health/Commands/Canceled", e.command().name());
+                case SchedulerEvent.Interrupted e -> SignalLogger.writeString("Health/Commands/Interrupted",
+                    e.command().name() + " by " + e.interrupter().name());
+                default -> { } // mounted, yielded: every loop, too many to log
+            }
+        });
 
         s_checkTimer.start();
     }

@@ -1,7 +1,7 @@
 package frc.robot.calibration;
 
-import org.wpilib.command2.button.CommandGamepad;
-import org.wpilib.command2.button.Trigger;
+import org.wpilib.command3.button.CommandGamepad;
+import frc.robot.lib.commands.OpModeBindings;
 
 /**
  * One calibration procedure: its step, its instructions and its readings for the dashboard, and
@@ -35,11 +35,10 @@ public abstract class Procedure {
     }
 
     /**
-     * Bind the test gamepad.
-     *
-     * @param active Utility mode, and this procedure picked on the dashboard
+     * Bind the test gamepad. Called when this procedure's opmode is picked on the Driver Station;
+     * the bindings end with the opmode.
      */
-    abstract void bind(CommandGamepad pad, Trigger active);
+    abstract void bind(CommandGamepad pad, OpModeBindings b);
 
     /** Each loop while picked: the step and the readings. */
     void periodic() {}
@@ -53,6 +52,14 @@ public abstract class Procedure {
      */
     boolean holdTurret() {
         return true;
+    }
+
+    /**
+     * A command of this procedure's own to run while its opmode is enabled, or null. (The turret
+     * hold for {@link #holdTurret()} procedures comes from {@link Calibration}.)
+     */
+    org.wpilib.command3.Command enabledCommand() {
+        return null;
     }
 
     /** Y saves the file (SysId uses Y for a test). */

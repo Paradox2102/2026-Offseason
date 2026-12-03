@@ -5,9 +5,8 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.SubsystemBase;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.filter.Debouncer;
@@ -31,6 +30,8 @@ import frc.robot.constants.CanIds;
 import frc.robot.health.HealthMonitor;
 import frc.robot.lib.phoenix.PhoenixUtil;
 import frc.robot.lib.util.AlertPublisher;
+import frc.robot.lib.commands.Cmds;
+import frc.robot.lib.commands.Periodics;
 
 /**
  * The intake rack: two motors, one per side, with no shaft between them.
@@ -52,7 +53,7 @@ import frc.robot.lib.util.AlertPublisher;
  * its stroke, to pack the hopper. Positions are meters of rack travel along its 20 degree slope,
  * 0 = in. Gravity pulls the rack out; Motion Magic includes a term against it.
  */
-public class IntakeRack extends SubsystemBase {
+public class IntakeRack implements Mechanism {
     private final MotionMagicVoltage m_motionRequest = new MotionMagicVoltage(0).withEnableFOC(false);
     private final CoastOut m_coastRequest = new CoastOut();
     private final StaticBrake m_brakeRequest = new StaticBrake();
@@ -221,9 +222,10 @@ public class IntakeRack extends SubsystemBase {
         if (RobotBase.isSimulation()) {
             m_sim = new IntakeSim(m_left.m_talon, m_right.m_talon);
         }
+        Periodics.register(this::periodic, this::simulationPeriodic);
     }
 
-    @Override
+    /** Every loop, before the commands (registered with {@link Periodics}). */
     public void periodic() {
         double now = Timer.getTimestamp();
         checkReboots(now);
@@ -337,7 +339,10 @@ public class IntakeRack extends SubsystemBase {
      * out as it may be then). The rack stays out after the command ends.
      */
     public Command extend() {
-        return runOnce(() -> start(true)).andThen(Commands.waitUntil(() -> atStop() || m_packing)).withName("Intake Extend");
+        return Command.requiring(this).executing(coroutine -> {
+            start(true);
+            coroutine.waitUntil(() -> atStop() || m_packing);
+        }).named("Intake Extend");
     }
 
     /**
@@ -345,11 +350,12 @@ public class IntakeRack extends SubsystemBase {
      * out ({@link #holdOutWhile}): then it ends at once, with the rack still out.
      */
     public Command retract() {
-        return runOnce(() -> {
+        return Command.requiring(this).executing(coroutine -> {
             if (heldOutBy() == null) {
                 start(false);
             }
-        }).andThen(Commands.waitUntil(() -> atStop() || m_packing)).withName("Intake Retract");
+            coroutine.waitUntil(() -> atStop() || m_packing);
+        }).named("Intake Retract");
     }
 
     /** Keep the rack out while {@code active} is true (extend if needed; retract is ignored). */
@@ -499,7 +505,7 @@ public class IntakeRack extends SubsystemBase {
         }
     }
 
-    @Override
+    /** Simulator only, right after {@link #periodic()} (registered with {@link Periodics}). */
     public void simulationPeriodic() {
         if (m_sim != null) {
             m_sim.update();

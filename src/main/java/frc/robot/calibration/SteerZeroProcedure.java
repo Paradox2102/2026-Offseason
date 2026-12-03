@@ -1,8 +1,7 @@
 package frc.robot.calibration;
 
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.button.CommandGamepad;
-import org.wpilib.command2.button.Trigger;
+import org.wpilib.command3.button.CommandGamepad;
+import frc.robot.lib.commands.OpModeBindings;
 
 import frc.robot.generated.TunerConstants;
 import frc.robot.subsystems.drive.Drive;
@@ -29,8 +28,8 @@ public class SteerZeroProcedure extends Procedure {
     }
 
     @Override
-    void bind(CommandGamepad pad, Trigger active) {
-        pad.faceDown().and(active).onTrue(Commands.runOnce(this::capture).ignoringDisable(true));
+    void bind(CommandGamepad pad, OpModeBindings b) {
+        b.onPressAlways(pad.faceDown(), this::capture);
     }
 
     /** The CANcoders' absolute readings now, rotations (FL, FR, BL, BR). */

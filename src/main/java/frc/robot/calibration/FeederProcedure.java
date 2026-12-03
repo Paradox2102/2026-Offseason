@@ -1,8 +1,7 @@
 package frc.robot.calibration;
 
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.button.CommandGamepad;
-import org.wpilib.command2.button.Trigger;
+import org.wpilib.command3.button.CommandGamepad;
+import frc.robot.lib.commands.OpModeBindings;
 import org.wpilib.system.Timer;
 
 import frc.robot.subsystems.shooter.Feeder;
@@ -38,24 +37,23 @@ public class FeederProcedure extends Procedure {
     }
 
     @Override
-    void bind(CommandGamepad pad, Trigger active) {
-        pad.dpadRight().and(active).onTrue(Commands.runOnce(() -> pickStage(1)));
-        pad.dpadLeft().and(active).onTrue(Commands.runOnce(() -> pickStage(-1)));
-        pad.dpadUp().and(active).onTrue(Commands.runOnce(() -> jog(pad.rightBumper().getAsBoolean() ? kBigStep : kStep)));
-        pad.dpadDown().and(active).onTrue(Commands.runOnce(() -> jog(pad.rightBumper().getAsBoolean() ? -kBigStep : -kStep)));
-        pad.faceLeft().and(active).whileTrue(m_feeder.runStage(() -> m_stage));
-        pad.rightTrigger().and(active).whileTrue(fireRateTest());
+    void bind(CommandGamepad pad, OpModeBindings b) {
+        b.onPress(pad.dpadRight(), () -> pickStage(1));
+        b.onPress(pad.dpadLeft(), () -> pickStage(-1));
+        b.onPress(pad.dpadUp(), () -> jog(pad.rightBumper().getAsBoolean() ? kBigStep : kStep));
+        b.onPress(pad.dpadDown(), () -> jog(pad.rightBumper().getAsBoolean() ? -kBigStep : -kStep));
+        b.whileTrue(pad.faceLeft(), m_feeder.runStage(() -> m_stage));
+        b.whileTrue(pad.rightTrigger(), fireRateTest());
     }
 
     /** Shoot normally and count the balls from the flywheel's dips. */
-    public org.wpilib.command2.Command fireRateTest() {
-        return m_superstructure.shoot()
-            .beforeStarting(() -> {
+    public org.wpilib.command3.Command fireRateTest() {
+        return frc.robot.lib.commands.Cmds.wrap("Calibration Fire Rate", m_superstructure.shoot(),
+            () -> {
                 m_dips.reset();
                 m_counting = true;
-            })
-            .finallyDo(() -> m_counting = false)
-            .withName("Calibration Fire Rate");
+            },
+            () -> m_counting = false);
     }
 
     public void pickStage(int step) {

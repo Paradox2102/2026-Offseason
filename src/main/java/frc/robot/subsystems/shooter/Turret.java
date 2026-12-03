@@ -2,9 +2,6 @@ package frc.robot.subsystems.shooter;
 
 import java.util.function.DoubleSupplier;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.SubsystemBase;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.system.DCMotor;
@@ -31,6 +28,10 @@ import frc.robot.constants.CanIds;
 import frc.robot.health.HealthMonitor;
 import frc.robot.lib.phoenix.PhoenixUtil;
 import frc.robot.lib.util.AlertPublisher;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
+import frc.robot.lib.commands.Cmds;
+import frc.robot.lib.commands.Periodics;
 
 /**
  * The turret (Talon 44). Angles are turret rotations; 0 = the jig position (shooter to the
@@ -41,12 +42,12 @@ import frc.robot.lib.util.AlertPublisher;
  * counts from where the motor was at power-on. So the turret must be in its jig when the robot is
  * turned on. If the Talon reboots in a match, it counts from wherever the turret is then, so
  * every angle after that would be wrong: the turret stops and an alert asks for the jig and the
- * "Zero turret (in jig)" button.
+ * Utility opmode "Zero turret (in jig)".
  *
  * <p>Trim (Calibration, "Turret zero"): if the jig holds the turret a little off its true jig angle,
  * the Talon's reading there is the trim. Angles in the code are true angles: reading - trim.
  */
-public class Turret extends SubsystemBase {
+public class Turret implements Mechanism {
     private final TalonFX m_talon = new TalonFX(CanIds.shooterAzimuth, CanIds.k_canBus3);
     private final MotionMagicExpoTorqueCurrentFOC m_request = new MotionMagicExpoTorqueCurrentFOC(0);
     /** Enabled with no trusted angle: brake (the config's neutral mode is coast). */
@@ -118,9 +119,10 @@ public class Turret extends SubsystemBase {
             m_simNotifier = new Notifier(this::simStep);
             m_simNotifier.startPeriodic(kSimPeriod);
         }
+        Periodics.register(this::periodic);
     }
 
-    @Override
+    /** Every loop, before the commands (registered with {@link Periodics}). */
     public void periodic() {
         double now = Timer.getTimestamp();
         boolean reset = m_talon.hasResetOccurred();
@@ -219,15 +221,15 @@ public class Turret extends SubsystemBase {
 
     /** Point the turret at the angle from the supplier, every loop, until interrupted. */
     public Command track(DoubleSupplier goal) {
-        return run(() -> m_goal = goal.getAsDouble()).withName("Turret Track");
+        return Cmds.loop("Turret Track", () -> m_goal = goal.getAsDouble(), this);
     }
 
     /**
      * The turret is in its jig now: this is 0 again. The Talon may not take the new position at
      * once (it may still be booting), so periodic() tries until it does.
      */
-    public Command zeroInJig() {
-        return Commands.runOnce(() -> m_jigZeroPending = true).ignoringDisable(true).withName("Zero turret (in jig)");
+    public void zeroInJig() {
+        m_jigZeroPending = true;
     }
 
     /**

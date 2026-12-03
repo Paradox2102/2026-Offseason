@@ -1,9 +1,7 @@
 package frc.robot.calibration;
 
-import org.wpilib.command2.CommandScheduler;
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.button.CommandGamepad;
-import org.wpilib.command2.button.Trigger;
+import org.wpilib.command3.button.CommandGamepad;
+import frc.robot.lib.commands.OpModeBindings;
 import org.wpilib.driverstation.RobotState;
 
 import frc.robot.subsystems.shooter.Turret;
@@ -45,23 +43,27 @@ public class TurretZeroProcedure extends Procedure {
     }
 
     @Override
-    void bind(CommandGamepad pad, Trigger active) {
-        // isUtility() is true while disabled too; a command scheduled while disabled is dropped.
-        active.and(RobotState::isEnabled).whileTrue(m_turret.track(() -> m_goalDeg / 360).beforeStarting(() -> m_goalDeg = m_turret.getPosition() * 360)
-            .withName("Calibration Turret Hold"));
-        pad.faceDown().and(active).onTrue(Commands.runOnce(this::capture).ignoringDisable(true));
-        pad.dpadLeft().and(active).onTrue(Commands.runOnce(() -> jog(pad.rightBumper().getAsBoolean() ? kBigStepDeg : kStepDeg)));
-        pad.dpadRight().and(active).onTrue(Commands.runOnce(() -> jog(pad.rightBumper().getAsBoolean() ? -kBigStepDeg : -kStepDeg)));
-        pad.dpadUp().and(active).onTrue(Commands.runOnce(this::toJig));
-        pad.dpadDown().and(active).onTrue(Commands.runOnce(this::checkTurn));
-        pad.faceLeft().and(active).onTrue(Commands.runOnce(this::recordTrim));
-        pad.faceRight().and(active).onTrue(Commands.runOnce(this::clearTrim));
+    void bind(CommandGamepad pad, OpModeBindings b) {
+        b.onPressAlways(pad.faceDown(), this::capture);
+        b.onPress(pad.dpadLeft(), () -> jog(pad.rightBumper().getAsBoolean() ? kBigStepDeg : kStepDeg));
+        b.onPress(pad.dpadRight(), () -> jog(pad.rightBumper().getAsBoolean() ? -kBigStepDeg : -kStepDeg));
+        b.onPress(pad.dpadUp(), this::toJig);
+        b.onPress(pad.dpadDown(), this::checkTurn);
+        b.onPress(pad.faceLeft(), this::recordTrim);
+        b.onPress(pad.faceRight(), this::clearTrim);
+    }
+
+    /** The opmode's turret hold at enable: hold where it is, then follow the jogs. */
+    @Override
+    org.wpilib.command3.Command enabledCommand() {
+        return frc.robot.lib.commands.Cmds.before("Calibration Turret Hold",
+            () -> m_goalDeg = m_turret.getPosition() * 360, m_turret.track(() -> m_goalDeg / 360));
     }
 
     /** The jig zero (the turret must be in its jig). */
     @Override
     public void capture() {
-        CommandScheduler.getInstance().schedule(m_turret.zeroInJig());
+        m_turret.zeroInJig();
         m_goalDeg = 0;
         m_checkPending = RobotState.isEnabled();
         m_last = m_checkPending ? "jig zero asked for: the 90 deg check turn follows" : "jig zero asked for (disabled: no check turn)";

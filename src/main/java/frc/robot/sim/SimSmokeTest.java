@@ -3,7 +3,7 @@ package frc.robot.sim;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.simulation.DriverStationSim;
-import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.networktables.NetworkTableInstance;
@@ -65,9 +65,9 @@ public class SimSmokeTest {
     private double m_maxTeleopSpeed = 0;
     private double m_headingAtRelease = 0;
     private boolean m_teleopScheduled = false;
-    private org.wpilib.command2.Command m_pendingIntake = null;
-    private org.wpilib.command2.Command m_shotCommand = null;
-    private org.wpilib.command2.Command m_snap = null;
+    private org.wpilib.command3.Command m_pendingIntake = null;
+    private org.wpilib.command3.Command m_shotCommand = null;
+    private org.wpilib.command3.Command m_snap = null;
     private double m_headingBeforeSnap = Double.NaN;
     private double m_intakeStart = Double.NaN;
     private double m_secondExtendTime = Double.NaN;
@@ -142,7 +142,6 @@ public class SimSmokeTest {
     public SimSmokeTest(RobotContainer container, Drive drive) {
         m_container = container;
         m_drive = drive;
-        m_container.selectAuto(kAutoName);
         // Start in the blue zone, where the cameras can see tags, with NO field pose: the robot is
         // there, the drive does not know it (pose at the corner, gyro 67 degrees off the field, as
         // on the practice field 2026-10-25). Vision must find the first pose (checked before step 2).
@@ -224,19 +223,19 @@ public class SimSmokeTest {
         // The scheduler drops a command scheduled while disabled, so wait for the enable.
         if (m_step == 9 && !m_trenchRunScheduled && RobotState.isEnabled()) {
             // The auto took the drive; teleop drive again, the intake in, the shot prepared.
-            CommandScheduler.getInstance().schedule(DriveCommands.teleop(
+            Scheduler.getDefault().schedule(DriveCommands.teleop(
                 m_drive, () -> m_leftY, () -> m_leftX, () -> m_rightX, () -> false));
-            CommandScheduler.getInstance().schedule(m_container.getIntakeRack().retract());
-            CommandScheduler.getInstance().schedule(m_container.getSuperstructure().prepare());
+            Scheduler.getDefault().schedule(m_container.getIntakeRack().retract());
+            Scheduler.getDefault().schedule(m_container.getSuperstructure().prepare());
             m_trenchRunScheduled = true;
         }
         if (m_step == 1 && !m_teleopScheduled && RobotState.isEnabled()) {
-            CommandScheduler.getInstance().schedule(DriveCommands.teleop(
+            Scheduler.getDefault().schedule(DriveCommands.teleop(
                 m_drive, () -> m_leftY, () -> m_leftX, () -> m_rightX, () -> false));
             m_teleopScheduled = true;
         }
         if (m_pendingIntake != null && RobotState.isEnabled()) {
-            CommandScheduler.getInstance().schedule(m_pendingIntake);
+            Scheduler.getDefault().schedule(m_pendingIntake);
             m_pendingIntake = null;
             m_intakeStart = t;
         }
@@ -516,7 +515,8 @@ public class SimSmokeTest {
         }
         m_step = step;
         System.out.println("SMOKE step " + step + ": " + name);
-        DriverStationSim.setRobotMode(mode);
+        // Pick the opmode as a driver would on the DS: the auto routine, or the "Match" teleop.
+        SimDs.select(mode, mode == RobotMode.AUTONOMOUS ? kAutoName : "Match");
         DriverStationSim.setEnabled(enabled);
         if (step == 3) {
             m_headingAtRelease = m_drive.getHeading().getDegrees();
@@ -537,9 +537,9 @@ public class SimSmokeTest {
             // Hold X (snap to the nearest 90 degrees) while the robot stands still.
             m_headingBeforeSnap = m_drive.getHeading().getDegrees();
             m_snap = DriveCommands.snapToNearestQuarterTurn(m_drive, () -> 0.0, () -> 0.0);
-            CommandScheduler.getInstance().schedule(m_snap);
+            Scheduler.getDefault().schedule(m_snap);
         } else if (step == 12) {
-            CommandScheduler.getInstance().cancel(m_snap);
+            Scheduler.getDefault().cancel(m_snap);
             System.out.printf("SMOKE snap to nearest 90 (X): heading %.1f deg before, target %.0f deg, %.1f deg after 2 s%n",
                 m_headingBeforeSnap, DriveCommands.nearestQuarterTurn(Rotation2d.fromDegrees(m_headingBeforeSnap)).getDegrees(),
                 m_drive.getHeading().getDegrees());
@@ -548,7 +548,7 @@ public class SimSmokeTest {
             System.out.println("SMOKE intake after the blocked extend: " + rack.status());
             m_drive.resetPose(new Pose2d(2.5, 3.0, Rotation2d.ZERO));
             // Intake in first: the shot must put it out, and feed only once it is fully out.
-            m_shotCommand = org.wpilib.command2.Commands.sequence(rack.retract(), m_container.getSuperstructure().shoot());
+            m_shotCommand = org.wpilib.command3.Command.sequence(rack.retract(), m_container.getSuperstructure().shoot()).named("Smoke Shot");
             m_pendingIntake = m_shotCommand;
         } else if (step == 15) {
             var sup = m_container.getSuperstructure();
@@ -570,7 +570,7 @@ public class SimSmokeTest {
                 m_firstFeedTime - 16, m_packStartTime - m_firstFeedTime, m_packTime, m_packFeedTime, m_packMin, m_packMax,
                 0.85 * IntakeConstants.kOutStopLeft, IntakeConstants.kOutStopLeft);
             printFuel("teleop so far");
-            CommandScheduler.getInstance().cancel(m_shotCommand);
+            Scheduler.getDefault().cancel(m_shotCommand);
             m_pendingIntake = rack.retract();
         } else if (step == 4) {
             if (kRackFault.equals("dead")) {

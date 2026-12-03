@@ -2,8 +2,6 @@ package frc.robot.subsystems.shooter;
 
 import java.util.function.DoubleSupplier;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.SubsystemBase;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.filter.Debouncer;
@@ -25,6 +23,10 @@ import frc.robot.constants.CanIds;
 import frc.robot.health.HealthMonitor;
 import frc.robot.lib.phoenix.PhoenixUtil;
 import frc.robot.lib.sim.RollerSim;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
+import frc.robot.lib.commands.Cmds;
+import frc.robot.lib.commands.Periodics;
 
 /**
  * The flywheel (Talons 42 and 43, one shaft). Speeds are wheel rps.
@@ -34,7 +36,7 @@ import frc.robot.lib.sim.RollerSim;
  * the wheel recovers faster than with a voltage loop. Talon 43 follows Talon 42, turning the other
  * way (the motors face each other).
  */
-public class Flywheel extends SubsystemBase {
+public class Flywheel implements Mechanism {
     private final TalonFX m_leader = new TalonFX(CanIds.shooterLeader, CanIds.k_canBus3);
     private final TalonFX m_follower = new TalonFX(CanIds.shooterFollower, CanIds.k_canBus3);
     private final VelocityTorqueCurrentFOC m_request = new VelocityTorqueCurrentFOC(0);
@@ -65,9 +67,10 @@ public class Flywheel extends SubsystemBase {
             m_sim = new RollerSim(m_leader, DCMotor.getKrakenX60Foc(2), ShooterConstants.kFlywheelRatio,
                 ShooterConstants.kFlywheelMoi, ChassisReference.CounterClockwise_Positive, TalonFXSimState.MotorType.KrakenX60);
         }
+        Periodics.register(this::periodic, this::simulationPeriodic);
     }
 
-    @Override
+    /** Every loop, before the commands (registered with {@link Periodics}). */
     public void periodic() {
         if (RobotState.isEnabled()) {
             // Sent every loop: one request at start-up is lost if Talon 43 is not up yet.
@@ -106,16 +109,16 @@ public class Flywheel extends SubsystemBase {
 
     /** Spin at the speed from the supplier until interrupted; then coast down. */
     public Command spin(DoubleSupplier rps) {
-        return runEnd(() -> {
+        return Cmds.runEnd("Flywheel Spin", () -> {
             m_target = rps.getAsDouble();
             m_leader.setControl(m_request.withVelocity(m_target));
         }, () -> {
             m_target = 0;
             m_leader.setControl(m_coast);
-        }).withName("Flywheel Spin");
+        }, this);
     }
 
-    @Override
+    /** Simulator only, right after {@link #periodic()} (registered with {@link Periodics}). */
     public void simulationPeriodic() {
         m_sim.update();
     }

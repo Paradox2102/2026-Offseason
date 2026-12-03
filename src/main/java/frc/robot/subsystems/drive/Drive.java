@@ -1,15 +1,11 @@
 package frc.robot.subsystems.drive;
 
-import static org.wpilib.units.Units.Second;
-import static org.wpilib.units.Units.Volts;
 
 import java.text.DecimalFormat;
 import java.util.function.Supplier;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.Subsystem;
-import org.wpilib.command2.sysid.SysIdRoutine;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
 import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
@@ -34,6 +30,9 @@ import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import com.ctre.phoenix6.swerve.SwerveRequest;
 
 import frc.robot.generated.TunerConstants;
+import frc.robot.lib.commands.Cmds;
+import frc.robot.lib.commands.Periodics;
+import frc.robot.lib.commands.SysIdTest;
 import frc.robot.generated.TunerConstants.TunerSwerveDrivetrain;
 
 /**
@@ -51,7 +50,7 @@ import frc.robot.generated.TunerConstants.TunerSwerveDrivetrain;
  *       speed whatever the battery voltage, and BLine's speed commands mean what they say.
  * </ul>
  */
-public class Drive extends TunerSwerveDrivetrain implements Subsystem {
+public class Drive extends TunerSwerveDrivetrain implements Mechanism {
     private static final double kSimLoopPeriod = 0.004; // 4 ms: faster than odometry, so the sim PID behaves
 
     /** Blue drivers see forward as 0 degrees (toward the red wall); red drivers as 180 degrees. */
@@ -80,41 +79,33 @@ public class Drive extends TunerSwerveDrivetrain implements Subsystem {
      * second" means amps per second. See SysIdSwerveTranslationTorque for the SysId tool setup.
      */
     private final SysIdSwerveTranslationTorque m_translationCharacterization = new SysIdSwerveTranslationTorque();
-    private final SysIdRoutine m_sysIdTranslation = new SysIdRoutine(
-        new SysIdRoutine.Config(
-            Volts.of(3).per(Second), // quasistatic: +3 A per second
-            Volts.of(20), // dynamic: a 20 A step (about 3.5 m/s^2 for a 60 kg robot)
-            null, // default timeout 10 s
-            state -> SignalLogger.writeString("SysIdTranslation_State", state.toString())),
-        new SysIdRoutine.Mechanism(
-            output -> setControl(m_translationCharacterization.withAmps(output.in(Volts))), null, this));
+    private final SysIdTest m_sysIdTranslation = new SysIdTest(
+        3, // quasistatic: +3 A per second
+        20, // dynamic: a 20 A step (about 3.5 m/s^2 for a 60 kg robot)
+        amps -> setControl(m_translationCharacterization.withAmps(amps)),
+        state -> SignalLogger.writeString("SysIdTranslation_State", state),
+        this);
 
-    private final SysIdRoutine m_sysIdSteer = new SysIdRoutine(
-        new SysIdRoutine.Config(
-            null,
-            Volts.of(7),
-            null,
-            state -> SignalLogger.writeString("SysIdSteer_State", state.toString())),
-        new SysIdRoutine.Mechanism(
-            volts -> setControl(new SwerveRequest.SysIdSwerveSteerGains().withVolts(volts)), null, this));
+    private final SysIdTest m_sysIdSteer = new SysIdTest(
+        Double.NaN, // the default ramp, 1 V/s
+        7,
+        volts -> setControl(new SwerveRequest.SysIdSwerveSteerGains().withVolts(org.wpilib.units.Units.Volts.of(volts))),
+        state -> SignalLogger.writeString("SysIdSteer_State", state),
+        this);
 
     /*
      * Rotation: finds the gains for the heading controller (DriveConstants.kHeadingP). SysId only
      * knows "volts", so here "volts" means rad/s and "volts per second" means rad/s^2.
      */
-    private final SysIdRoutine m_sysIdRotation = new SysIdRoutine(
-        new SysIdRoutine.Config(
-            Volts.of(Math.PI / 6).per(Second),
-            Volts.of(Math.PI),
-            null,
-            state -> SignalLogger.writeString("SysIdRotation_State", state.toString())),
-        new SysIdRoutine.Mechanism(
-            output -> {
-                setControl(new SwerveRequest.SysIdSwerveRotation().withRotationalRate(output.in(Volts)));
-                SignalLogger.writeDouble("Rotational_Rate", output.in(Volts));
-            },
-            null,
-            this));
+    private final SysIdTest m_sysIdRotation = new SysIdTest(
+        Math.PI / 6,
+        Math.PI,
+        rate -> {
+            setControl(new SwerveRequest.SysIdSwerveRotation().withRotationalRate(rate));
+            SignalLogger.writeDouble("Rotational_Rate", rate);
+        },
+        state -> SignalLogger.writeString("SysIdRotation_State", state),
+        this);
 
     /**
      * @param odometryHz odometry thread rate; 0 = the Phoenix default (250 Hz on CAN FD, 100 Hz on
@@ -129,9 +120,10 @@ public class Drive extends TunerSwerveDrivetrain implements Subsystem {
             m_sim = new DriveSim(this);
             startSimThread();
         }
+        Periodics.register(this::periodic);
     }
 
-    @Override
+    /** Every loop, before the commands (registered with {@link Periodics}). */
     public void periodic() {
         /*
          * Set the driver's "forward" from the alliance. Before the first time, do it whatever the
@@ -208,8 +200,8 @@ public class Drive extends TunerSwerveDrivetrain implements Subsystem {
     }
 
     /** Runs a request every loop while the command is scheduled. */
-    public Command applyRequest(Supplier<SwerveRequest> request) {
-        return run(() -> setControl(request.get()));
+    public Command applyRequest(String name, Supplier<SwerveRequest> request) {
+        return Cmds.loop(name, () -> setControl(request.get()), this);
     }
 
     /** Stop the wheels with a zero-speed request (SwerveRequest.Idle sends no command at all). */
@@ -227,14 +219,13 @@ public class Drive extends TunerSwerveDrivetrain implements Subsystem {
     }
 
     /** One SysId test. Run all four (quasistatic and dynamic, forward and reverse) per routine. */
-    public Command sysId(Routine routine, SysIdRoutine.Direction direction, boolean dynamic) {
-        SysIdRoutine r = switch (routine) {
+    public Command sysId(Routine routine, SysIdTest.Direction direction, boolean dynamic) {
+        SysIdTest r = switch (routine) {
             case TRANSLATION -> m_sysIdTranslation;
             case STEER -> m_sysIdSteer;
             case ROTATION -> m_sysIdRotation;
         };
-        return (dynamic ? r.dynamic(direction) : r.quasistatic(direction))
-            .withName("SysId " + routine + (dynamic ? " dynamic " : " quasistatic ") + direction);
+        return r.command("SysId " + routine + (dynamic ? " dynamic " : " quasistatic ") + direction, dynamic, direction);
     }
 
     /**
@@ -252,42 +243,55 @@ public class Drive extends TunerSwerveDrivetrain implements Subsystem {
         Rotation2d[] lastAngle = {Rotation2d.ZERO};
         double[] gyroDelta = {0};
 
-        return Commands.parallel(
-            Commands.sequence(
-                Commands.runOnce(() -> limiter.reset(0.0)),
-                run(() -> setControl(spin.withRotationalRate(limiter.calculate(DriveConstants.kWheelRadiusMaxVelocity))))),
-            Commands.sequence(
-                Commands.waitSeconds(1.0), // let the modules turn to the spin angles first
-                Commands.runOnce(() -> {
+        Runnable report = () -> {
+            double[] end = wheelRadians();
+            double wheelDelta = 0;
+            for (int i = 0; i < 4; i++) {
+                wheelDelta += Math.abs(end[i] - startPositions[i]) / 4.0;
+            }
+            var f = new DecimalFormat("#0.0000");
+            if (gyroDelta[0] < Math.PI / 2 || wheelDelta < 1e-3) {
+                // Stopped in the first second, or turned too little to measure well.
+                System.out.println("Wheel radius test: too short (turned " + f.format(gyroDelta[0])
+                    + " rad). Run it for at least one full turn.");
+                return;
+            }
+            double radius = gyroDelta[0] * DriveConstants.kDriveBaseRadius / wheelDelta;
+            System.out.println("********** Wheel Radius Characterization **********");
+            System.out.println("  Wheel delta: " + f.format(wheelDelta) + " rad");
+            System.out.println("  Gyro delta:  " + f.format(gyroDelta[0]) + " rad");
+            System.out.println("  Wheel radius: " + f.format(radius) + " m, "
+                + f.format(Units.metersToInches(radius)) + " in");
+        };
+        boolean[] measuring = {false};
+
+        // One loop: spin (ramped up); after 1 s (the modules turn to the spin angles first) start
+        // to count the gyro turn. It runs until canceled, then prints the result.
+        return Command.requiring(this).executing(coroutine -> {
+            limiter.reset(0.0);
+            measuring[0] = false;
+            double start = org.wpilib.system.Timer.getTimestamp();
+            while (true) {
+                setControl(spin.withRotationalRate(limiter.calculate(DriveConstants.kWheelRadiusMaxVelocity)));
+                if (!measuring[0] && org.wpilib.system.Timer.getTimestamp() - start >= 1.0) {
                     System.arraycopy(wheelRadians(), 0, startPositions, 0, 4);
                     lastAngle[0] = getState().RawHeading; // raw gyro: vision must not count as turning
                     gyroDelta[0] = 0;
-                }),
-                Commands.run(() -> {
+                    measuring[0] = true;
+                } else if (measuring[0]) {
                     var heading = getState().RawHeading;
                     gyroDelta[0] += Math.abs(heading.minus(lastAngle[0]).getRadians());
                     lastAngle[0] = heading;
-                }).finallyDo(() -> {
-                    double[] end = wheelRadians();
-                    double wheelDelta = 0;
-                    for (int i = 0; i < 4; i++) {
-                        wheelDelta += Math.abs(end[i] - startPositions[i]) / 4.0;
-                    }
-                    var f = new DecimalFormat("#0.0000");
-                    if (gyroDelta[0] < Math.PI / 2 || wheelDelta < 1e-3) {
-                        // Stopped in the first second, or turned too little to measure well.
-                        System.out.println("Wheel radius test: too short (turned " + f.format(gyroDelta[0])
-                            + " rad). Run it for at least one full turn.");
-                        return;
-                    }
-                    double radius = gyroDelta[0] * DriveConstants.kDriveBaseRadius / wheelDelta;
-                    System.out.println("********** Wheel Radius Characterization **********");
-                    System.out.println("  Wheel delta: " + f.format(wheelDelta) + " rad");
-                    System.out.println("  Gyro delta:  " + f.format(gyroDelta[0]) + " rad");
-                    System.out.println("  Wheel radius: " + f.format(radius) + " m, "
-                        + f.format(Units.metersToInches(radius)) + " in");
-                })))
-            .withName("Wheel Radius Characterization");
+                }
+                coroutine.yield();
+            }
+        }).whenCanceled(() -> {
+            if (measuring[0]) {
+                report.run();
+            } else {
+                System.out.println("Wheel radius test: stopped before it started to measure (1 s).");
+            }
+        }).named("Wheel Radius Characterization");
     }
 
     /** How far each wheel has turned, in radians (distance divided by the radius in use). */

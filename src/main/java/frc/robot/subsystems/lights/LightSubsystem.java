@@ -23,12 +23,15 @@ import org.wpilib.util.Color;
 
 import frc.robot.Constants.LightConstants;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.SubsystemBase;
-import org.wpilib.command2.button.Trigger;
+import java.util.Set;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Coroutine;
+import org.wpilib.command3.Mechanism;
+import org.wpilib.command3.Trigger;
+import frc.robot.lib.commands.Cmds;
+import frc.robot.lib.commands.Periodics;
 
-public class LightSubsystem extends SubsystemBase {
+public class LightSubsystem implements Mechanism {
   /** Creates a new LightSubsystem. */
   private AddressableLED m_led = new AddressableLED(LightConstants.k_lightPort);
   public AddressableLEDBuffer m_ledBuffer = new AddressableLEDBuffer(LightConstants.k_lightAmount);
@@ -57,7 +60,8 @@ public class LightSubsystem extends SubsystemBase {
       public static LEDPattern m_prideFlag = LEDPattern.steps(Map.of(0, new Color(0.357f, 0.808f, 0.980f), 0.1, new Color(0.961f, 0.663f, 0.722f), 0.2, Color.WHITE, 0.3, new Color(0.961f, 0.663f, 0.722f), 0.4, new Color(0.357f, 0.808f, 0.980f), 0.6, new Color(0.961f, 0.663f, 0.722f), 0.7, Color.WHITE, 0.8, new Color(0.961f, 0.663f, 0.722f), 0.9, new Color(0.357f, 0.808f, 0.980f)));
     }  
 
-  private final class ShiftCommand extends Command {
+  /** Commands v3: a command is one coroutine; initialize, isFinished and end run inside it. */
+  private final class ShiftCommand implements Command {
 
     private final int m_commandShift;
     private final boolean m_odd;
@@ -75,6 +79,29 @@ public class LightSubsystem extends SubsystemBase {
     }
     
     @Override
+    public String name() {
+      return "Shift " + m_commandShift;
+    }
+
+    @Override
+    public Set<Mechanism> requirements() {
+      return Set.of();
+    }
+
+    @Override
+    public void run(Coroutine coroutine) {
+      initialize();
+      while (!isFinished()) {
+        coroutine.yield();
+      }
+      end(false);
+    }
+
+    @Override
+    public void onCancel() {
+      end(true);
+    }
+
     public void initialize() {
       System.out.println("initialize");
       if (m_commandShift == 0){
@@ -104,7 +131,6 @@ public class LightSubsystem extends SubsystemBase {
       }
       return color;
     }
-    @Override
     public void end(boolean interrupted) {
         m_shift ++;
     }
@@ -115,7 +141,6 @@ public class LightSubsystem extends SubsystemBase {
       double biigerNumber = Math.floor(number * 10);
       return (biigerNumber) / 10;
     }
-    @Override
     public boolean isFinished() {
       switch(m_commandShift) {
         case 0:
@@ -187,15 +212,16 @@ public class LightSubsystem extends SubsystemBase {
     // m_led.setData(m_ledBuffer);
 
     // m_led.setStart(LightConstants.k_lightAmount);
-    new Trigger(() -> RobotState.isTeleop() && !RobotState.isDisabled()).onTrue(Commands.parallel(new ShiftCommand(false, k_shift1Time, 0), Commands.run(() -> m_shift = 0)));
+    new Trigger(() -> RobotState.isTeleop() && !RobotState.isDisabled()).onTrue(Command.parallel(new ShiftCommand(false, k_shift1Time, 0), Cmds.loop("Shift Reset", () -> m_shift = 0)).named("Shift 0"));
     new Trigger(() -> m_timer.get() > k_shift1Time).onTrue(new ShiftCommand(true, k_shift2Time, 1));
     new Trigger(() -> m_timer.get() > k_shift2Time).onTrue(new ShiftCommand(false, k_shift3Time, 2));
     new Trigger(() -> m_timer.get() > k_shift3Time).onTrue(new ShiftCommand(true, k_shift4Time, 3));
     new Trigger(() -> m_timer.get() > k_shift4Time).onTrue(new ShiftCommand(false, k_endShiftTime, 4));
     new Trigger(() -> m_timer.get() > k_endShiftTime).onTrue(new ShiftCommand(false, k_matchEndTime, 5));
+    Periodics.register(this::periodic);
   }
 
-  @Override
+  /** Every loop (registered with {@link Periodics}). */
   public void periodic() {
     
     if (m_isOn){
@@ -272,7 +298,7 @@ public class LightSubsystem extends SubsystemBase {
   }
 
   public Command overrideWonAuto(boolean wonAuto){
-    return Commands.runOnce(() -> {
+    return Cmds.once("Override Won Auto", () -> {
       m_autoWinOverride = true;
       m_overrideWon = wonAuto;
     });

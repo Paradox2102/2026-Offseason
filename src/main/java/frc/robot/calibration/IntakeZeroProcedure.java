@@ -1,10 +1,9 @@
 package frc.robot.calibration;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.button.CommandGamepad;
-import org.wpilib.command2.button.Trigger;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.command3.button.CommandGamepad;
+import frc.robot.lib.commands.OpModeBindings;
 
 import frc.robot.subsystems.intake.IntakeRack;
 
@@ -32,43 +31,39 @@ public class IntakeZeroProcedure extends Procedure {
         m_rack = rack;
         m_instructions = "Nothing in the intake's way, robot on blocks or with room in front. A (or Capture): out and in"
             + " three times; each side's largest stall reading becomes its out stop. B: stop. Y: save";
-        var cycles = new Command[kCycles];
-        for (int i = 0; i < kCycles; i++) {
-            cycles[i] = Commands.sequence(
-                Commands.runOnce(() -> m_cycle++),
-                rack.extend(),
-                Commands.runOnce(this::readStalls),
-                rack.retract());
-        }
-        m_run = Commands.sequence(
-            Commands.runOnce(() -> {
-                m_cycle = 0;
-                m_maxLeft = Double.NaN;
-                m_maxRight = Double.NaN;
-                m_last = "running";
-            }),
-            rack.retract(), // from the in stop, re-trued there
-            Commands.sequence(cycles),
-            Commands.runOnce(this::apply))
-            .withName("Calibration Intake Zero");
+        m_run = Command.noRequirements(coroutine -> {
+            m_cycle = 0;
+            m_maxLeft = Double.NaN;
+            m_maxRight = Double.NaN;
+            m_last = "running";
+            coroutine.await(rack.retract()); // from the in stop, re-trued there
+            for (int i = 0; i < kCycles; i++) {
+                m_cycle++;
+                coroutine.await(rack.extend());
+                readStalls();
+                coroutine.await(rack.retract());
+            }
+            apply();
+        }).named("Calibration Intake Zero");
     }
 
     @Override
-    void bind(CommandGamepad pad, Trigger active) {
-        pad.faceDown().and(active).onTrue(Commands.runOnce(this::capture));
-        pad.faceRight().and(active).onTrue(Commands.runOnce(() -> CommandScheduler.getInstance().cancel(m_run)));
-        // Another procedure picked, or out of Utility mode: stop.
-        active.onFalse(Commands.runOnce(() -> CommandScheduler.getInstance().cancel(m_run)));
+    void bind(CommandGamepad pad, OpModeBindings b) {
+        // Another opmode picked, or disabled: the run stops by itself (it belongs to this opmode).
+        b.onPress(pad.faceDown(), this::capture);
+        b.onPress(pad.faceRight(), () -> Scheduler.getDefault().cancel(m_run));
     }
 
     /** Start the three cycles. */
     @Override
     public void capture() {
-        CommandScheduler.getInstance().schedule(m_run);
+        if (org.wpilib.driverstation.RobotState.isEnabled()) {
+            Scheduler.getDefault().schedule(m_run);
+        }
     }
 
     public boolean isRunning() {
-        return m_run.isScheduled();
+        return Scheduler.getDefault().isScheduledOrRunning(m_run);
     }
 
     private void readStalls() {

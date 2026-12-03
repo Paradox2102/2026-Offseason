@@ -3,8 +3,8 @@ package frc.robot.subsystems.intake;
 import java.util.ArrayDeque;
 import java.util.function.BooleanSupplier;
 
-import org.wpilib.command2.Command;
-import org.wpilib.command2.SubsystemBase;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.filter.Debouncer;
@@ -31,6 +31,8 @@ import frc.robot.constants.CanIds;
 import frc.robot.health.HealthMonitor;
 import frc.robot.lib.phoenix.PhoenixUtil;
 import frc.robot.lib.util.AlertPublisher;
+import frc.robot.lib.commands.Cmds;
+import frc.robot.lib.commands.Periodics;
 
 /**
  * The intake rollers (Talon 20). Speeds are roller rotations per second.
@@ -42,7 +44,7 @@ import frc.robot.lib.util.AlertPublisher;
  * <p>While the intake packs for a shot ({@link #runInWhile}) the rollers run in, unless a command
  * drives them (the driver's intake, an eject).
  */
-public class IntakeRoller extends SubsystemBase {
+public class IntakeRoller implements Mechanism {
     private final TalonFX m_talon = new TalonFX(CanIds.intakeRoller, CanIds.k_canBus4);
     private final MotionMagicVelocityVoltage m_velocityRequest = new MotionMagicVelocityVoltage(0);
     private final StaticBrake m_brake = new StaticBrake();
@@ -79,12 +81,18 @@ public class IntakeRoller extends SubsystemBase {
             m_sim = new FlywheelSim(Models.flywheelFromPhysicalConstants(
                 DCMotor.getKrakenX60Foc(1), IntakeConstants.kRollerMoi, IntakeConstants.kRollerRatio), DCMotor.getKrakenX60Foc(1));
         }
+        Periodics.register(this::periodic, this::simulationPeriodic);
     }
 
     /** Run the rollers in (with jam recovery) until the command ends; then brake. */
     public Command runIn() {
-        return startRun(this::resetJamCheck, () -> spin(IntakeConstants.kRollerInSpeed, true))
-            .finallyDo(this::stop).withName("Intake Rollers In");
+        return Command.requiring(this).executing(coroutine -> {
+            resetJamCheck();
+            while (true) {
+                spin(IntakeConstants.kRollerInSpeed, true);
+                coroutine.yield();
+            }
+        }).whenCanceled(this::stop).named("Intake Rollers In");
     }
 
     /** A new press starts clean: no leftover unjam, and the jam check waits its full time. */
@@ -100,7 +108,12 @@ public class IntakeRoller extends SubsystemBase {
 
     /** Run the rollers out until the command ends; then brake. */
     public Command runOut() {
-        return runEnd(() -> spin(IntakeConstants.kRollerOutSpeed, false), this::stop).withName("Intake Rollers Out");
+        return Command.requiring(this).executing(coroutine -> {
+            while (true) {
+                spin(IntakeConstants.kRollerOutSpeed, false);
+                coroutine.yield();
+            }
+        }).whenCanceled(this::stop).named("Intake Rollers Out");
     }
 
     private void spin(double speed, boolean unjam) {
@@ -132,7 +145,7 @@ public class IntakeRoller extends SubsystemBase {
         return m_target;
     }
 
-    @Override
+    /** Every loop, before the commands (registered with {@link Periodics}). */
     public void periodic() {
         // Old jams leave the window here, so the count and the alert also update after the
         // trigger is released.
@@ -141,14 +154,14 @@ public class IntakeRoller extends SubsystemBase {
             m_jamTimes.removeFirst();
         }
         m_jamAlert.set(m_jamTimes.size() >= IntakeConstants.kJamAlertCount);
-        if (getCurrentCommand() == null && RobotState.isEnabled() && m_runInWhile.getAsBoolean()) {
+        if (Cmds.isFree(this) && RobotState.isEnabled() && m_runInWhile.getAsBoolean()) {
             if (!m_runningIn) {
                 resetJamCheck();
             }
             spin(IntakeConstants.kRollerInSpeed, true);
             m_runningIn = true;
         } else if (m_runningIn) {
-            if (getCurrentCommand() == null) {
+            if (Cmds.isFree(this)) {
                 stop();
             }
             m_runningIn = false;
@@ -160,7 +173,7 @@ public class IntakeRoller extends SubsystemBase {
         Telemetry.log("Intake/Roller/Recent Jams", m_jamTimes.size());
     }
 
-    @Override
+    /** Simulator only, right after {@link #periodic()} (registered with {@link Periodics}). */
     public void simulationPeriodic() {
         var simState = m_talon.getSimState();
         simState.setSupplyVoltage(RobotController.getBatteryVoltage());

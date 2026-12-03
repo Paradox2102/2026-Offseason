@@ -1,8 +1,7 @@
 package frc.robot.calibration;
 
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.button.CommandGamepad;
-import org.wpilib.command2.button.Trigger;
+import org.wpilib.command3.button.CommandGamepad;
+import frc.robot.lib.commands.OpModeBindings;
 import org.wpilib.tunable.TunableDouble;
 import org.wpilib.tunable.Tunables;
 
@@ -37,10 +36,10 @@ public class HoodZeroProcedure extends Procedure {
     }
 
     @Override
-    void bind(CommandGamepad pad, Trigger active) {
-        pad.faceDown().and(active).onTrue(Commands.runOnce(this::home));
-        pad.dpadUp().and(active).whileTrue(m_hood.jogUp());
-        pad.faceLeft().and(active).onTrue(Commands.runOnce(this::capture));
+    void bind(CommandGamepad pad, OpModeBindings b) {
+        b.onPress(pad.faceDown(), this::home);
+        b.whileTrue(pad.dpadUp(), m_hood.jogUp());
+        b.onPress(pad.faceLeft(), this::capture);
     }
 
     /** Sim test: the typed angles, degrees. */
