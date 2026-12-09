@@ -4,12 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.wpilib.command3.Command;
 import org.wpilib.command3.Mechanism;
 import org.wpilib.command3.Scheduler;
 
 import frc.robot.lib.commands.Cmds;
+import frc.robot.lib.commands.SimEnable;
 
 /**
  * Path events: queued by the path, started by the auto's root, still running after the path
@@ -17,6 +20,17 @@ import frc.robot.lib.commands.Cmds;
  * the scheduler it runs on).
  */
 class AutoEventsTest {
+    /** Alpha 8: the scheduler runs mechanism commands only while enabled. */
+    @BeforeEach
+    void enable() {
+        SimEnable.set(true);
+    }
+
+    @AfterEach
+    void disable() {
+        SimEnable.set(false);
+    }
+
     @Test
     void anEventOutlivesItsPathAndEndsWithTheAuto() {
         var scheduler = Scheduler.getDefault();

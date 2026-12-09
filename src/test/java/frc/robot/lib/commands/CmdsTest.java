@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.wpilib.command3.Command;
 import org.wpilib.command3.Mechanism;
@@ -13,6 +15,17 @@ import org.wpilib.command3.Scheduler;
 
 /** The v2-style helpers behave as their v2 namesakes did. Each test has its own scheduler. */
 class CmdsTest {
+    /** Alpha 8: the scheduler runs mechanism commands only while enabled. */
+    @BeforeEach
+    void enable() {
+        SimEnable.set(true);
+    }
+
+    @AfterEach
+    void disable() {
+        SimEnable.set(false);
+    }
+
     private final Scheduler m_scheduler = Scheduler.createIndependentScheduler();
 
     /** A mechanism on this test's scheduler. */

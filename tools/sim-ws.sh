@@ -10,13 +10,13 @@
 #   wpilib-simulator joystick 0                                   # release the sticks
 #   wpilib-simulator disable
 #
-# Install the CLI once: npm install -g wpilib-simulator, then (alpha 7 only)
-# sh ~/systemcore/sim/patch-wpilib-simulator.sh: without the patch every command hangs.
+# Install the CLI once: npm install -g wpilib-simulator
+# JAVA_HOME: any WPILib 2027 JDK (Java 25); the alpha 8 installer puts it in ~/wpilib/2027_alpha8/jdk.
 # Stop the sim with Ctrl-C. Output: build/sim-ws.log. AdvantageScope connects as usual (NT 5810).
 # The robot code runs with no calibration file (constants only), whatever a GUI sim saved. Set
 # CALIBRATION_FILE to a file to use it.
 #
-# Opmodes: WPILib 2027 alpha 7 cannot select one over the WebSocket (allwpilib#9660 is newer), so
+# Opmodes: WPILib 2027 alpha 8 cannot select one over the WebSocket (allwpilib#9660 is newer), so
 # `enable --opmode` does not work and `status` always shows "OpMode: none". With SIM_WS=1 the robot
 # code reads the SimDevice "SimDS" instead (frc.robot.sim.SimWsOpModes): its ">opmode" value is an
 # opmode name from the DS list, printed at startup ("SimDS opmodes: ..." in build/sim-ws.log).

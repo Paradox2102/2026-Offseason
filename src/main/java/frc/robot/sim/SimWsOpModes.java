@@ -10,7 +10,7 @@ import org.wpilib.hardware.hal.SimEnum;
 import org.wpilib.simulation.DriverStationSim;
 
 /**
- * Opmode picker for the headless WebSocket sim (SIM_WS=1, tools/sim-ws.sh). WPILib 2027 alpha 7
+ * Opmode picker for the headless WebSocket sim (SIM_WS=1, tools/sim-ws.sh). WPILib 2027 alpha 8
  * cannot select an opmode over the WebSocket (allwpilib#9660 came later), so the wpilib-simulator
  * CLI selects one through the SimDevice "SimDS":
  *

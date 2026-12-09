@@ -123,10 +123,13 @@ public final class AutoEvents {
         Scheduler[] scheduler = {null};
         return Command.noRequirements(coroutine -> {
             forked[0] = false;
-            scheduler[0] = coroutine.scheduler();
+            Scheduler s = coroutine.scheduler();
+            scheduler[0] = s;
             m_pending.addLast(new Entry(null, command, forked));
             coroutine.waitUntil(() -> forked[0]);
-            coroutine.waitUntil(() -> !coroutine.scheduler().isScheduledOrRunning(command));
+            // Since WPILib 2027 alpha 8 the condition is checked while this command is parked, and
+            // a parked coroutine throws on coroutine.scheduler(): use the scheduler taken above.
+            coroutine.waitUntil(() -> !s.isScheduledOrRunning(command));
         }).whenCanceled(() -> {
             m_pending.removeIf(e -> e.forked() == forked);
             if (scheduler[0] != null) {
