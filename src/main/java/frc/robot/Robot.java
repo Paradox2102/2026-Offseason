@@ -50,8 +50,8 @@ import frc.robot.opmodes.OpModes;
  *
  * <p>Each loop: the mechanisms' periodic() ({@link Periodics}), the buttons that work while
  * disabled ({@link AlwaysLoop}), the Commands v3 scheduler (only while enabled: v3 does not stop
- * commands at disable by itself, so Robot cancels them all then), the Driver Station features and
- * telemetry.
+ * commands at disable by itself, so Robot cancels them all then; while disabled only its gamepad
+ * buttons update, see {@link Cmds#runLoop}), the Driver Station features and telemetry.
  */
 public class Robot extends OpModeRobot {
     private final RobotContainer m_robotContainer;
@@ -117,9 +117,8 @@ public class Robot extends OpModeRobot {
         HealthMonitor.periodic();
         Periodics.run();
         AlwaysLoop.poll();
-        if (RobotState.isEnabled()) {
-            Scheduler.getDefault().run();
-        }
+        // Runs the scheduler only while enabled; while disabled it still updates the gamepad buttons.
+        Cmds.runLoop(Scheduler.getDefault(), RobotState.isEnabled());
         m_robotContainer.periodic();
 
         Telemetry.log("Match Time", MatchState.getMatchTime());

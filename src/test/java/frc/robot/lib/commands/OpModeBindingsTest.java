@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.wpilib.command3.Scheduler;
+import org.wpilib.command3.button.CommandGamepad;
+import org.wpilib.driverstation.internal.DriverStationBackend;
+import org.wpilib.simulation.DriverStationSim;
 
 /**
  * Opmode command bindings act only while enabled, and a closed opmode's bindings never act again.
@@ -25,6 +28,46 @@ class OpModeBindingsTest {
     private void loop(OpModeBindings b) {
         b.poll();
         m_scheduler.run();
+    }
+
+    /** One disabled robot loop, as Robot does it. */
+    private void disabledLoop(OpModeBindings b) {
+        b.poll();
+        Cmds.runLoop(m_scheduler, false);
+    }
+
+    private static void pressButton(int port, int button, boolean pressed) {
+        DriverStationSim.setJoystickButtonsMaximumIndex(port, 16);
+        DriverStationSim.setJoystickButton(port, button, pressed);
+        DriverStationSim.notifyNewData();
+        DriverStationBackend.refreshData();
+    }
+
+    /**
+     * A gamepad button is a Commands v3 Trigger, whose value changes only when the scheduler's
+     * button loop polls it. While disabled the scheduler does not run, so the loop must still be
+     * polled: else a disabled-time button (reset heading, calibration capture) never fires.
+     */
+    @Test
+    void aGamepadButtonWorksWhileDisabled() {
+        SimEnable.set(false);
+        m_enabled = false;
+        var pad = new CommandGamepad(m_scheduler, 4);
+        var b = bindings();
+        int[] presses = {0};
+        b.onPressAlways(pad.faceDown(), () -> presses[0]++);
+        var command = Cmds.loop("Held", () -> {});
+        b.whileTrue(pad.faceDown(), command);
+        try {
+            disabledLoop(b);
+            pressButton(4, 0, true);
+            disabledLoop(b);
+            disabledLoop(b);
+            assertEquals(1, presses[0], "the press reaches the disabled-time action");
+            assertFalse(m_scheduler.isScheduledOrRunning(command), "commands still wait for enable");
+        } finally {
+            pressButton(4, 0, false);
+        }
     }
 
     @Test

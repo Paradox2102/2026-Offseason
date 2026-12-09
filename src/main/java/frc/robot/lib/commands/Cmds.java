@@ -152,6 +152,22 @@ public final class Cmds {
         }
     }
 
+    /**
+     * The scheduler's turn in one robot loop. Enabled: run it. Disabled: do not run it (Robot stops
+     * every command at disable), but poll its button loop. CommandGamepad buttons are Triggers on
+     * that loop, and a Trigger's value changes only when the loop polls it: without this, a button
+     * an opmode uses while disabled (reset heading, calibration capture) never sees a press.
+     * Nothing binds commands to Triggers (OpModeBindings uses its own events), so this poll only
+     * updates the button values.
+     */
+    public static void runLoop(Scheduler scheduler, boolean enabled) {
+        if (enabled) {
+            scheduler.run();
+        } else {
+            scheduler.getDefaultEventLoop().poll();
+        }
+    }
+
     /** A command that does nothing and ends at once. */
     public static Command none(String name) {
         return Command.noRequirements(coroutine -> {}).named(name);
