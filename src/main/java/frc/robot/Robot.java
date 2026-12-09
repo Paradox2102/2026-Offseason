@@ -38,6 +38,7 @@ import frc.robot.subsystems.shooter.ShooterConstants;
 import frc.robot.sim.SimCalibrationTest;
 import frc.robot.sim.SimSmokeTest;
 import frc.robot.sim.SimSotmTest;
+import frc.robot.sim.SimWsOpModes;
 import frc.robot.lib.commands.AlwaysLoop;
 import frc.robot.lib.commands.Cmds;
 import frc.robot.lib.commands.Periodics;
@@ -57,6 +58,7 @@ public class Robot extends OpModeRobot {
     private SimSmokeTest m_smokeTest = null;
     private SimSotmTest m_sotmTest = null;
     private SimCalibrationTest m_calibrationTest = null;
+    private SimWsOpModes m_simWsOpModes = null;
 
     /*
      * AdvantageScope's robot model "2102 2026 Offseason" reads these two root topics (the names the
@@ -176,6 +178,9 @@ public class Robot extends OpModeRobot {
         if ("1".equals(System.getenv("SIM_CALIB"))) {
             m_calibrationTest = new SimCalibrationTest(m_robotContainer, Subsystems.m_drive);
         }
+        if ("1".equals(System.getenv("SIM_WS"))) {
+            m_simWsOpModes = new SimWsOpModes();
+        }
     }
 
     @Override
@@ -192,6 +197,9 @@ public class Robot extends OpModeRobot {
         }
         if (m_calibrationTest != null) {
             m_calibrationTest.periodic();
+        }
+        if (m_simWsOpModes != null) {
+            m_simWsOpModes.periodic();
         }
     }
 }

@@ -90,8 +90,12 @@ test {
 }
 
 // Simulation configuration (e.g. environment variables).
-wpi.sim.addGui().defaultEnabled = true
+// SIM_WS=1 (tools/sim-ws.sh): no GUI, and the WebSocket server (ws://localhost:3300/wpilibws) that
+// the wpilib-simulator CLI drives. Without it the sim is unchanged: GUI on, WebSocket server off.
+def simWs = System.getenv("SIM_WS") == "1"
+wpi.sim.addGui().defaultEnabled = !simWs
 wpi.sim.addDriverstation()
+wpi.sim.addWebsocketsServer().defaultEnabled = simWs
 
 application.mainClass = ROBOT_MAIN_CLASS
 
