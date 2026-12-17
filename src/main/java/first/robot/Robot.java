@@ -5,7 +5,7 @@
 package first.robot;
 
 import org.wpilib.command3.Scheduler;
-import org.wpilib.framework.TimedRobot;
+import org.wpilib.framework.OpModeRobot;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.networktables.NetworkTableInstance;
 import org.wpilib.networktables.StructPublisher;
@@ -13,7 +13,7 @@ import org.wpilib.networktables.StructPublisher;
 import com.ctre.phoenix6.HootAutoReplay;
 import com.ctre.phoenix6.HootReplay;
 
-public class Robot extends TimedRobot {
+public class Robot extends OpModeRobot {
     @SuppressWarnings("unused")
     private final HootReplay replay = new HootReplay("./logs/example.hoot");
 
@@ -30,7 +30,7 @@ public class Robot extends TimedRobot {
 
     public Robot() {
         container = new RobotContainer();
-        addPeriodic(timeAndDSReplay::update, DEFAULT_PERIOD, -0.001);
+        addPeriodic(timeAndDSReplay::update, DEFAULT_PERIOD);
     }
 
     @Override
@@ -51,38 +51,6 @@ public class Robot extends TimedRobot {
 
     @Override
     public void disabledExit() {}
-
-    @Override
-    public void autonomousInit() {
- 
-    }
-
-    @Override
-    public void autonomousPeriodic() {}
-
-    @Override
-    public void autonomousExit() {}
-
-    @Override
-    public void teleopInit() {
-    }
-
-    @Override
-    public void teleopPeriodic() {}
-
-    @Override
-    public void teleopExit() {}
-
-    @Override
-    public void utilityInit() {
-        Scheduler.getDefault().cancelAll();
-    }
-
-    @Override
-    public void utilityPeriodic() {}
-
-    @Override
-    public void utilityExit() {}
 
     @Override
     public void simulationInit() {}
