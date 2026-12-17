@@ -1,11 +1,20 @@
 package first.robot.Util;
 
+import static org.wpilib.units.Units.RadiansPerSecond;
+
+import static org.wpilib.units.Units.MetersPerSecond;
+
+import static org.wpilib.units.Units.RotationsPerSecond;
+
+import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.linalg.VecBuilder;
 import org.wpilib.math.linalg.Vector;
 import org.wpilib.math.numbers.N3;
 import org.wpilib.math.util.Units;
+
+import first.robot.generated.TunerConstants;
 
 public class Constants {
    
@@ -54,6 +63,14 @@ public class Constants {
         public static final double k_rotateP = 0.1;
         public static final double k_rotateI = 0.05;
         public static final double k_rotateD = 0;
+
+        /** Blue alliance sees forward as 0 degrees (toward red alliance wall) */
+        public static final Rotation2d BLUE_ALLIANCE_FORWARD_DIRECTION = Rotation2d.ZERO;
+        /** Red alliance sees forward as 180 degrees (toward blue alliance wall) */
+        public static final Rotation2d RED_ALLIANCE_FORWARD_DIRECTION = Rotation2d.k180deg;
+
+        public static final double MaxSpeed = 1.0 * TunerConstants.kSpeedAt12Volts.in(MetersPerSecond); // kSpeedAt12Volts desired top speed
+        public static final double MaxAngularRate = RotationsPerSecond.of(0.75).in(RadiansPerSecond); // 3/4 of a rotation per second max angular velocity
     }
     
 }

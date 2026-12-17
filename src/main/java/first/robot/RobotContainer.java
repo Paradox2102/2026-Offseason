@@ -6,6 +6,7 @@ package first.robot;
 
 import org.wpilib.command3.button.CommandGamepad;
 
+import first.robot.Util.Constants.DrivetrainConstants;
 import first.robot.generated.TunerConstants;
 import first.robot.subsystems.CommandSwerveDrivetrain;
 
@@ -20,18 +21,23 @@ public class RobotContainer {
     }
 
     private void configureBindings() {
+        configureDefaultBindings();
+        configureButtonBindings();
+
+        drivetrain.registerTelemetry(CommandSwerveDrivetrain.logger::telemeterize);
+    }
+
+    public void configureDefaultBindings() {
         // Note that X is defined as forward according to WPILib convention,
         // and Y is defined as to the left according to WPILib convention.
         drivetrain.setDefaultCommand(
             // Drivetrain will execute this command periodically
             drivetrain.applyRequest(() ->
-                drivetrain.drive.withVelocityX(joystick.getLeftY() * CommandSwerveDrivetrain.MaxSpeed) // Drive forward with negative Y (forward)
-                    .withVelocityY(joystick.getLeftX() * CommandSwerveDrivetrain.MaxSpeed) // Drive left with negative X (left)
-                    .withRotationalRate(-joystick.getRightX() * CommandSwerveDrivetrain.MaxAngularRate) // Drive counterclockwise with negative X (left)
+                drivetrain.drive.withVelocityX(joystick.getLeftY() * DrivetrainConstants.MaxSpeed) // Drive forward with negative Y (forward)
+                    .withVelocityY(joystick.getLeftX() * DrivetrainConstants.MaxSpeed) // Drive left with negative X (left)
+                    .withRotationalRate(-joystick.getRightX() * DrivetrainConstants.MaxAngularRate) // Drive counterclockwise with negative X (left)
             )
         );
-
-        
 
         // Idle while the robot is disabled. This ensures the configured
         // neutral mode is applied to the drive motors while disabled.
@@ -39,8 +45,9 @@ public class RobotContainer {
         // RobotState.disabled().whileTrue(
         //     drivetrain.applyRequest(() -> idle).ignoringDisable(true)
         // );
-
-  
+    }
+    
+    public void configureButtonBindings() {
         joystick.rightTrigger().whileTrue(drivetrain.m_vision.getPoseFromTag(28, drivetrain));
         // Run SysId routines when holding back (view)/start (menu) and X/Y.
         // Note that each routine should be run exactly once in a single log.
@@ -51,8 +58,6 @@ public class RobotContainer {
 
         // Reset the field-centric heading on left bumper press.
         // joystick.leftBumper().onTrue(drivetrain.runOnce(drivetrain::seedFieldCentric));
-
-        drivetrain.registerTelemetry(CommandSwerveDrivetrain.logger::telemeterize);
     }
 
 }

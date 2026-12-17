@@ -1,9 +1,5 @@
 package first.robot.subsystems;
 
-import static org.wpilib.units.Units.MetersPerSecond;
-import static org.wpilib.units.Units.RadiansPerSecond;
-import static org.wpilib.units.Units.RotationsPerSecond;
-
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.DoubleSupplier;
@@ -14,7 +10,6 @@ import org.wpilib.command3.Mechanism;
 // import org.wpilib.command3.sysid.SysIdRoutine;
 // import org.wpilib.command3.sysid.SysIdRoutine.SysIdMechanism;
 import org.wpilib.driverstation.Alliance;
-import org.wpilib.driverstation.DriverStation;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.controller.PIDController;
@@ -25,14 +20,12 @@ import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
-import org.wpilib.math.util.MathUtil;
 import org.wpilib.smartdashboard.Field2d;
 import org.wpilib.system.Notifier;
 import org.wpilib.system.RobotController;
 
 import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.alerts.AlertableCollection;
-import com.ctre.phoenix6.ffi.StatusSignalNative.return_values_t;
 import com.ctre.phoenix6.swerve.SwerveDrivetrainConstants;
 import com.ctre.phoenix6.swerve.SwerveModule.DriveRequestType;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
@@ -41,7 +34,6 @@ import com.ctre.phoenix6.swerve.SwerveRequest.ForwardPerspectiveValue;
 
 import first.robot.SwerveTelemetry;
 import first.robot.Util.Constants.DrivetrainConstants;
-import first.robot.generated.TunerConstants;
 import first.robot.generated.TunerConstants.TunerSwerveDrivetrain;
 
 /**
@@ -61,16 +53,18 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Me
     /** Alerts for all the devices on the drivetrain */
     private final AlertableCollection deviceAlerts = new AlertableCollection("Swerve");
 
-    /** Blue alliance sees forward as 0 degrees (toward red alliance wall) */
-    private static final Rotation2d BLUE_ALLIANCE_FORWARD_DIRECTION = Rotation2d.ZERO;
-    /** Red alliance sees forward as 180 degrees (toward blue alliance wall) */
-    private static final Rotation2d RED_ALLIANCE_FORWARD_DIRECTION = Rotation2d.k180deg;
+    
     /** Keep track if we've ever applied the operator forward direction */
     private boolean hasAppliedForwardDirection = false;
 
     /* Swerve requests to apply during SysId characterization */
+    @SuppressWarnings("unused")
     private final SwerveRequest.SysIdSwerveTranslation translationCharacterization = new SwerveRequest.SysIdSwerveTranslation();
+    
+    @SuppressWarnings("unused")
     private final SwerveRequest.SysIdSwerveSteerGains steerCharacterization = new SwerveRequest.SysIdSwerveSteerGains();
+    
+    @SuppressWarnings("unused")
     private final SwerveRequest.SysIdSwerveRotation rotationCharacterization = new SwerveRequest.SysIdSwerveRotation();
 
     private PIDController m_orientPID = new PIDController(DrivetrainConstants.k_rotateP, DrivetrainConstants.k_rotateI, DrivetrainConstants.k_rotateD);
@@ -78,8 +72,6 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Me
     private PIDController m_xPID = new PIDController(DrivetrainConstants.k_alignP, DrivetrainConstants.k_alignI, DrivetrainConstants.k_alignD);
     private PIDController m_yPID = new PIDController(DrivetrainConstants.k_alignP, DrivetrainConstants.k_alignI, DrivetrainConstants.k_alignD);
 
-    public static double MaxSpeed = 1.0 * TunerConstants.kSpeedAt12Volts.in(MetersPerSecond); // kSpeedAt12Volts desired top speed
-    public static double MaxAngularRate = RotationsPerSecond.of(0.75).in(RadiansPerSecond); // 3/4 of a rotation per second max angular velocity
 
     /* Setting up bindings for necessary control of the swerve drive platform */
     public final SwerveRequest.FieldCentric drive = new SwerveRequest.FieldCentric()
@@ -95,7 +87,7 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Me
     public final SwerveRequest.SwerveDriveBrake brake = new SwerveRequest.SwerveDriveBrake();
     public final SwerveRequest.PointWheelsAt point = new SwerveRequest.PointWheelsAt();
 
-    public static final SwerveTelemetry logger = new SwerveTelemetry(MaxSpeed);
+    public static final SwerveTelemetry logger = new SwerveTelemetry(DrivetrainConstants.MaxSpeed);
 
     /** SysId routine for characterizing translation. This is used to find PID gains for the drive motors. */
     // private final SysIdRoutine sysIdRoutineTranslation = new SysIdRoutine(
@@ -366,8 +358,8 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Me
             MatchState.getAlliance().ifPresent(allianceColor -> {
                 setOperatorForwardDirection(
                     allianceColor == Alliance.RED
-                        ? RED_ALLIANCE_FORWARD_DIRECTION
-                        : BLUE_ALLIANCE_FORWARD_DIRECTION
+                        ? DrivetrainConstants.RED_ALLIANCE_FORWARD_DIRECTION
+                        : DrivetrainConstants.BLUE_ALLIANCE_FORWARD_DIRECTION
                 );
                 hasAppliedForwardDirection = true;
             });
