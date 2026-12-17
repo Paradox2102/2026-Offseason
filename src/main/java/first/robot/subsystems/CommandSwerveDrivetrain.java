@@ -1,37 +1,47 @@
 package first.robot.subsystems;
 
-import static org.wpilib.units.Units.*;
+import static org.wpilib.units.Units.MetersPerSecond;
+import static org.wpilib.units.Units.RadiansPerSecond;
+import static org.wpilib.units.Units.RotationsPerSecond;
 
-import java.lang.reflect.Member;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 
 import org.wpilib.command3.Command;
 import org.wpilib.command3.Mechanism;
-import org.wpilib.command3.Scheduler;
 // import org.wpilib.command3.sysid.SysIdRoutine;
 // import org.wpilib.command3.sysid.SysIdRoutine.SysIdMechanism;
 import org.wpilib.driverstation.Alliance;
+import org.wpilib.driverstation.DriverStation;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
+import org.wpilib.math.controller.PIDController;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
+import org.wpilib.math.util.MathUtil;
 import org.wpilib.smartdashboard.Field2d;
 import org.wpilib.system.Notifier;
 import org.wpilib.system.RobotController;
-import org.wpilib.telemetry.Telemetry;
-import org.wpilib.units.measure.Voltage;
 
-import com.ctre.phoenix6.SignalLogger;
 import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.alerts.AlertableCollection;
+import com.ctre.phoenix6.ffi.StatusSignalNative.return_values_t;
 import com.ctre.phoenix6.swerve.SwerveDrivetrainConstants;
+import com.ctre.phoenix6.swerve.SwerveModule.DriveRequestType;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import com.ctre.phoenix6.swerve.SwerveRequest;
+import com.ctre.phoenix6.swerve.SwerveRequest.ForwardPerspectiveValue;
 
+import first.robot.SwerveTelemetry;
+import first.robot.Util.Constants.DrivetrainConstants;
+import first.robot.generated.TunerConstants;
 import first.robot.generated.TunerConstants.TunerSwerveDrivetrain;
 
 /**
@@ -62,6 +72,30 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Me
     private final SwerveRequest.SysIdSwerveTranslation translationCharacterization = new SwerveRequest.SysIdSwerveTranslation();
     private final SwerveRequest.SysIdSwerveSteerGains steerCharacterization = new SwerveRequest.SysIdSwerveSteerGains();
     private final SwerveRequest.SysIdSwerveRotation rotationCharacterization = new SwerveRequest.SysIdSwerveRotation();
+
+    private PIDController m_orientPID = new PIDController(DrivetrainConstants.k_rotateP, DrivetrainConstants.k_rotateI, DrivetrainConstants.k_rotateD);
+
+    private PIDController m_xPID = new PIDController(DrivetrainConstants.k_alignP, DrivetrainConstants.k_alignI, DrivetrainConstants.k_alignD);
+    private PIDController m_yPID = new PIDController(DrivetrainConstants.k_alignP, DrivetrainConstants.k_alignI, DrivetrainConstants.k_alignD);
+
+    public static double MaxSpeed = 1.0 * TunerConstants.kSpeedAt12Volts.in(MetersPerSecond); // kSpeedAt12Volts desired top speed
+    public static double MaxAngularRate = RotationsPerSecond.of(0.75).in(RadiansPerSecond); // 3/4 of a rotation per second max angular velocity
+
+    /* Setting up bindings for necessary control of the swerve drive platform */
+    public final SwerveRequest.FieldCentric drive = new SwerveRequest.FieldCentric()
+        .withDriveRequestType(DriveRequestType.Velocity); // Use open-loop control for drive motors
+
+    public final SwerveRequest.ApplyFieldVelocity autoDrive = new SwerveRequest.ApplyFieldVelocity()
+        .withForwardPerspective(ForwardPerspectiveValue.OperatorPerspective)
+        .withDriveRequestType(DriveRequestType.Velocity);
+
+    public final SwerveRequest.ApplyRobotVelocity robotRelativeDrive = new SwerveRequest.ApplyRobotVelocity()
+    .withDriveRequestType(DriveRequestType.Velocity);
+
+    public final SwerveRequest.SwerveDriveBrake brake = new SwerveRequest.SwerveDriveBrake();
+    public final SwerveRequest.PointWheelsAt point = new SwerveRequest.PointWheelsAt();
+
+    public static final SwerveTelemetry logger = new SwerveTelemetry(MaxSpeed);
 
     /** SysId routine for characterizing translation. This is used to find PID gains for the drive motors. */
     // private final SysIdRoutine sysIdRoutineTranslation = new SysIdRoutine(
@@ -364,5 +398,37 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Me
 
     public Pose2d getPose() {
         return cachedPose;
+    }
+
+    public Command drive(Translation2d translation, double rotation, boolean isRobotRelative) {
+        return run(coroutine -> {
+            if (isRobotRelative)
+                setControl(robotRelativeDrive.withVelocity(new ChassisVelocities(translation.getX(), translation.getY(), rotation)));
+            else
+                setControl(drive.withVelocityX(translation.getX()).withVelocityY(translation.getY()).withRotationalRate(rotation));
+        }).named("drive");
+    }
+
+    public static boolean isRedAlliance() {
+        if (MatchState.getAlliance().isEmpty())
+            return true;
+        return Objects.equals(MatchState.getAlliance().get(), Alliance.RED);
+    }
+
+    public Command autoAlign (Pose2d targetPose) {
+            return run(coroutine -> {
+            double x = Math.clamp(m_xPID.calculate(getPose().getX(), targetPose.getX()), -0.8, 0.8);
+            double y = Math.clamp(m_yPID.calculate(getPose().getY(), targetPose.getY()), -0.8, 0.8);
+            drive(new Translation2d(x, y), orientPID(() -> isRedAlliance() ? 0 : 180).get().getDegrees(), true);
+        }).named("Auto Align");
+    
+    }
+
+    
+    public Supplier<Rotation2d> orientPID(DoubleSupplier targetRotation){
+        double setPointDegrees = targetRotation.getAsDouble();
+        double heading = getPose().getRotation().getDegrees();
+        double rotation = Math.clamp(m_orientPID.calculate(heading, setPointDegrees), -0.8, 0.8);
+        return () -> Rotation2d.fromDegrees(rotation);
     }
 }

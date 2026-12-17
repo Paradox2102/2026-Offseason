@@ -1,8 +1,13 @@
 package first.robot.subsystems;
 
+import java.awt.Desktop;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -30,7 +35,6 @@ import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
-import org.wpilib.math.util.MathUtil;
 import org.wpilib.networktables.NetworkTableInstance;
 // import org.wpilib.networktables.NetworkTablesJNI;
 import org.wpilib.networktables.StructPublisher;
@@ -39,12 +43,6 @@ import org.wpilib.telemetry.Telemetry;
 
 import first.robot.Robot;
 import first.robot.Util.Constants.VisionConstants;
-
-import java.awt.Desktop;
-import java.io.IOException;
-import java.net.URI;
-import java.net.URISyntaxException;
-
 public class Vision {
   private static Field m_fieldLayout = Fields.FRC_2026_REBUILT_WELDED.loadField();
 
@@ -197,14 +195,14 @@ public class Vision {
 
   public enum Cameras {
     BACK_LEFT(
-        "back_left", VisionConstants.backLeftRotation, VisionConstants.backLeftPosition, VisionConstants.k_visionBaseSDev, VisionConstants.k_multiTagSDev),
-    BACK_RIGHT(
-        "back_right", VisionConstants.backRightRotation, VisionConstants.backRightPosition, VisionConstants.k_visionBaseSDev, VisionConstants.k_multiTagSDev),
-    SIDE_LEFT(
-        "side_left", VisionConstants.sideLeftRotation, VisionConstants.sideLeftPosition, VisionConstants.k_visionBaseSDev, VisionConstants.k_multiTagSDev),
-    SIDE_RIGHT(
-        "side_right", VisionConstants.sideRightRotation, VisionConstants.sideRightPosition, VisionConstants.k_visionBaseSDev, VisionConstants.k_multiTagSDev);
-
+        "back_left", VisionConstants.backLeftRotation, VisionConstants.backLeftPosition, VisionConstants.k_visionBaseSDev, VisionConstants.k_multiTagSDev);
+    // BACK_RIGHT(
+    //     "back_right", VisionConstants.backRightRotation, VisionConstants.backRightPosition, VisionConstants.k_visionBaseSDev, VisionConstants.k_multiTagSDev);
+    // SIDE_LEFT(
+    //     "side_left", VisionConstants.sideLeftRotation, VisionConstants.sideLeftPosition, VisionConstants.k_visionBaseSDev, VisionConstants.k_multiTagSDev),
+    // SIDE_RIGHT(
+    //     "side_right", VisionConstants.sideRightRotation, VisionConstants.sideRightPosition, VisionConstants.k_visionBaseSDev, VisionConstants.k_multiTagSDev);
+//TODO: reintroduce side right if auto align works with one cam
     public final PhotonCamera camera;
 
     public final PhotonPoseEstimator poseEstimator;
@@ -431,35 +429,49 @@ public class Vision {
   public Command getPoseFromTag(int fiducialID, CommandSwerveDrivetrain drivetrain) {
     return Command.noRequirements(coroutine -> {
       m_bypassVision = true;
-      
+      double[] lastTimestamps = new double[Cameras.values().length];
+      ArrayList<Pose2d> cameraMesuredPoses = new ArrayList<Pose2d>();
       while (true) {
-        
-        ArrayList<Pose2d> robotPoses = new ArrayList<Pose2d>();
+        for (Cameras camera : Cameras.values()) {
 
-        for (Cameras camera : Cameras.values()){
+          Optional<EstimatedRobotPose> est = camera.getEstimatedGlobalPose();
+          if (est.isEmpty()) continue;
 
-          if (camera.estimatedRobotPose.isPresent()){
-          
-              // robotPoses.add(camera.estimatedRobotPose.get().estimatedPose.toPose2d());
-              var estimatedPose = camera.estimatedRobotPose.get().estimatedPose.toPose2d();
-              // System.out.printf("X: %f, Y: %f, Rotation: %f %n", pose.getX(), pose.getY(), pose.getRotation().getDegrees());
-              drivetrain.resetPose(estimatedPose);
+        EstimatedRobotPose pose = est.get();
+        if (pose.timestampSeconds <= lastTimestamps[camera.ordinal()]) continue; // nothing new
+        lastTimestamps[camera.ordinal()] = pose.timestampSeconds;
 
-          };
-
+        boolean seesTarget = false;
+        for (PhotonTrackedTarget t : pose.targetsUsed) {
+          if (t.getFiducialId() == fiducialID) seesTarget = true;
         }
+        if (!seesTarget) continue;
 
-        coroutine.yield();
+        Pose2d robotPose = pose.estimatedPose.toPose2d();
+        Telemetry.log("Pose from tag", robotPose);
+        if (!Objects.equals(robotPose, new Pose2d()))
+          drivetrain.resetPose(robotPose);
       }
+      // drivetrain.resetPose(averagePose2d(arrayListToPose2dArray(cameraMesuredPoses)));
+      coroutine.yield();
+    }
+  }).whenCanceled(() -> m_bypassVision = false).named("Pose from Tag");
+}
 
-    }).whenCanceled(() -> m_bypassVision = false).named("Pose from Tag");
+  private Pose2d[] arrayListToPose2dArray(ArrayList<Pose2d> poseArray){
+    Pose2d[] output = new Pose2d[poseArray.size()];
+
+    for (int i = 0; i < poseArray.size(); i++) {
+      output[i] = poseArray.get(i);
+    }
+
+    return output;
   }
-
   private Pose2d averagePose2d(Pose2d[] poses){
     var totalPose = new Pose2d();
 
     for (Pose2d pose2d : poses) {
-      totalPose.plus(new Transform2d(pose2d.getTranslation(), pose2d.getRotation()));
+      totalPose = new Pose2d(totalPose.getX() + pose2d.getY(), totalPose.getY(), totalPose.getRotation().plus(pose2d.getRotation()));
     }
 
     return new Pose2d(totalPose.getX() / poses.length, totalPose.getY() / poses.length, totalPose.getRotation().div(poses.length));

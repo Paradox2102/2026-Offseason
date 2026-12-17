@@ -14,14 +14,14 @@ public class Constants {
         public static final Rotation3d backLeftRotation = camRotation(-17.3, -30.0, -148.0);
         public static final Translation3d backLeftPosition = camPosition(-11.53, 10.05, 8.69, backLeftRotation);
         // CAD cambrea 2: back right corner, looks back and left
-        public static final Rotation3d backRightRotation = camRotation(-2.1, -25.0, 148.0);
-        public static final Translation3d backRightPosition = camPosition(-11.44, -9.09, 16.22, backRightRotation);
+        public static final Rotation3d sideRightRotation = camRotation(-2.1, -25.0, 148.0);
+        public static final Translation3d sideRightPosition = camPosition(-11.44 + 1.375, -9.09 -7.375, 16.22, sideRightRotation);
         // CAD cambrea 4: left side, looks left
-        public static final Rotation3d sideLeftRotation = camRotation(-8.9, -30.0, 65.0);
-        public static final Translation3d sideLeftPosition = camPosition(-0.80, 13.01, 9.13, sideLeftRotation);
-        // CAD cambrea 3: right side, looks right
-        public static final Rotation3d sideRightRotation = camRotation(-11.1, -25.0, -65.0);
-        public static final Translation3d sideRightPosition = camPosition(-11.43, -12.73, 16.18, sideRightRotation);
+        // public static final Rotation3d sideLeftRotation = camRotation(-8.9, -30.0, 65.0);
+        // public static final Translation3d sideLeftPosition = camPosition(-0.80, 13.01, 9.13, sideLeftRotation);
+        // // CAD cambrea 3: right side, looks right
+        // public static final Rotation3d sideRightRotation = camRotation(-11.1, -25.0, -65.0);
+        // public static final Translation3d sideRightPosition = camPosition(-11.43, -12.73, 16.18, sideRightRotation);
 
         /** CAD angles are in degrees; Rotation3d wants radians. */
         private static Rotation3d camRotation(double rollDeg, double pitchDeg, double yawDeg) {
@@ -43,6 +43,17 @@ public class Constants {
 
         public static final int[] ignoreTagList = {};
 
+    }
+
+    public static class DrivetrainConstants {
+
+        public static final double k_alignP = 2.5;
+        public static final double k_alignI = 0;
+        public static final double k_alignD = 0;
+
+        public static final double k_rotateP = 0.1;
+        public static final double k_rotateI = 0.05;
+        public static final double k_rotateD = 0;
     }
     
 }

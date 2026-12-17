@@ -4,7 +4,6 @@
 
 package first.robot;
 
-import org.wpilib.command3.Command;
 import org.wpilib.command3.Scheduler;
 import org.wpilib.framework.TimedRobot;
 import org.wpilib.math.geometry.Pose2d;
