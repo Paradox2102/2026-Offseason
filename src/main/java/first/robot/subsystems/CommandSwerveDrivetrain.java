@@ -7,7 +7,6 @@ import java.util.function.Supplier;
 
 import org.wpilib.command3.Command;
 import org.wpilib.command3.Mechanism;
-import org.wpilib.command3.Scheduler;
 // import org.wpilib.command3.sysid.SysIdRoutine;
 // import org.wpilib.command3.sysid.SysIdRoutine.SysIdMechanism;
 import org.wpilib.driverstation.Alliance;
@@ -21,12 +20,9 @@ import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
-import org.wpilib.math.util.MathUtil;
 import org.wpilib.smartdashboard.Field2d;
 import org.wpilib.system.Notifier;
 import org.wpilib.system.RobotController;
-import org.wpilib.telemetry.Telemetry;
-
 import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.alerts.AlertableCollection;
 import com.ctre.phoenix6.swerve.SwerveDrivetrainConstants;
@@ -412,13 +408,14 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Me
 
     public Command autoAlign (Pose2d targetPose) {
             return run(coroutine -> {
+                
                 while (true) {
-                    Telemetry.log("Target Pose", targetPose);
-                    double x = Math.clamp(m_xPID.calculate(targetPose.getX(),getPose().getX()), -0.5, 0.5);
-                    double y = Math.clamp(m_yPID.calculate(targetPose.getY(), getPose().getY()), -0.5, 0.5);        
+                    // Telemetry.log("Target Pose", targetPose);
+                    // double x = Math.clamp(m_xPID.calculate(getPose().getX(), targetPose.getX()), -0.8, 0.8);
+                    // double y = Math.clamp(m_yPID.calculate(getPose().getY(), targetPose.getY()), -0.8, 0.8);        
 
-                    Scheduler.getDefault().schedule(drive(new Translation2d(x, y), orientPID(() -> targetPose.getRotation()).getAsDouble(), true));
-                    coroutine.yield();
+                    // Scheduler.getDefault().schedule(drive(new Translation2d(x, y), orientPID(() -> targetPose.getRotation()).getAsDouble(), true));
+                    // coroutine.yield();
                 }
         }).named("Auto Align");
     
@@ -429,7 +426,7 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Me
         double setPointDegrees = targetRotation.get().getDegrees();
         double heading = getPose().getRotation().getDegrees();
 
-        double rotation = Math.clamp(m_orientPID.calculate(heading, setPointDegrees), -0.3, 0.3);
-        return () -> Math.toDegrees(rotation);
+        double rotation = Math.clamp(m_orientPID.calculate(heading, setPointDegrees), -0.8, 0.8);
+        return () -> rotation;
     }
 }

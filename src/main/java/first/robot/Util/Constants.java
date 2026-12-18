@@ -56,12 +56,12 @@ public class Constants {
 
     public static class DrivetrainConstants {
 
-        public static final double k_alignP = 2.5;
+        public static final double k_alignP = 0.6;
         public static final double k_alignI = 0;
-        public static final double k_alignD = 0;
+        public static final double k_alignD = 0.02;
 
-        public static final double k_rotateP = 0.1;
-        public static final double k_rotateI = 0.05;
+        public static final double k_rotateP = 0.47;
+        public static final double k_rotateI = 0.0;
         public static final double k_rotateD = 0;
 
         /** Blue alliance sees forward as 0 degrees (toward red alliance wall) */
@@ -69,7 +69,7 @@ public class Constants {
         /** Red alliance sees forward as 180 degrees (toward blue alliance wall) */
         public static final Rotation2d RED_ALLIANCE_FORWARD_DIRECTION = Rotation2d.k180deg;
 
-        public static final double MaxSpeed = 1.0 * TunerConstants.kSpeedAt12Volts.in(MetersPerSecond); // kSpeedAt12Volts desired top speed
+        public static final double MaxSpeed = 1.0 * 3.0;//TunerConstants.kSpeedAt12Volts.in(MetersPerSecond); // kSpeedAt12Volts desired top speed
         public static final double MaxAngularRate = RotationsPerSecond.of(0.75).in(RadiansPerSecond); // 3/4 of a rotation per second max angular velocity
     }
     

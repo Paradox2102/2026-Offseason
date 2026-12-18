@@ -455,7 +455,7 @@ public class Vision {
       // }
       // drivetrain.resetPose(averagePose2d(arrayListToPose2dArray(cameraMesuredPoses)));
         drivetrain.setStateStdDevs(VecBuilder.fill(10, 10, 0.1));
-        drivetrain.setVisionMeasurementStdDevs(VecBuilder.fill(0.1, 0.1, 10));
+        drivetrain.setVisionMeasurementStdDevs(VecBuilder.fill(0.1, 0.1, 1));
         updatePoseEstimation(drivetrain);
       coroutine.yield();
     }

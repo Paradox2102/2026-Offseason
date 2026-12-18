@@ -7,8 +7,10 @@ package first.robot;
 import static org.wpilib.units.Units.Inches;
 import static org.wpilib.units.Units.Meters;
 
+import org.wpilib.command3.Command;
 import org.wpilib.command3.button.CommandGamepad;
 import org.wpilib.fields.Fields;
+import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Transform2d;
 import org.wpilib.units.measure.Distance;
@@ -33,7 +35,7 @@ public class RobotContainer {
 
         drivetrain.registerTelemetry(CommandSwerveDrivetrain.logger::telemeterize);
 
-        joystick.faceDown().onTrue(drivetrain.autoAlign(Fields.FRC_2026_REBUILT_ANDY_MARK.loadField().getTagPose(28).get().toPose2d().plus(new Transform2d(Meters.of(1), Inches.zero(), DrivetrainConstants.RED_ALLIANCE_FORWARD_DIRECTION))));
+        joystick.faceDown().onTrue(drivetrain.autoAlign(Fields.FRC_2026_REBUILT_ANDY_MARK.loadField().getTagPose(28).get().toPose2d().plus(new Transform2d(Meters.of(1), Inches.zero(), DrivetrainConstants.BLUE_ALLIANCE_FORWARD_DIRECTION))));
     }
 
     public void configureDefaultBindings() {
@@ -58,6 +60,7 @@ public class RobotContainer {
     
     public void configureButtonBindings() {
         joystick.rightTrigger().whileTrue(drivetrain.m_vision.getPoseFromTag(28, drivetrain));
+        joystick.faceUp().onTrue(Command.noRequirements(coroutine -> {drivetrain.resetPose(new Pose2d(drivetrain.getPose().getTranslation(), CommandSwerveDrivetrain.isRedAlliance() ? DrivetrainConstants.RED_ALLIANCE_FORWARD_DIRECTION : DrivetrainConstants.BLUE_ALLIANCE_FORWARD_DIRECTION));}).named("reset gyro"));
         // Run SysId routines when holding back (view)/start (menu) and X/Y.
         // Note that each routine should be run exactly once in a single log.
         // joystick.view().and(joystick.y()).whileTrue(drivetrain.sysIdDynamic(Direction.FORWARD));
