@@ -4,7 +4,14 @@
 
 package first.robot;
 
+import static org.wpilib.units.Units.Inches;
+import static org.wpilib.units.Units.Meters;
+
 import org.wpilib.command3.button.CommandGamepad;
+import org.wpilib.fields.Fields;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Transform2d;
+import org.wpilib.units.measure.Distance;
 
 import first.robot.Util.Constants.DrivetrainConstants;
 import first.robot.generated.TunerConstants;
@@ -25,6 +32,8 @@ public class RobotContainer {
         configureButtonBindings();
 
         drivetrain.registerTelemetry(CommandSwerveDrivetrain.logger::telemeterize);
+
+        joystick.faceDown().onTrue(drivetrain.autoAlign(Fields.FRC_2026_REBUILT_ANDY_MARK.loadField().getTagPose(28).get().toPose2d().plus(new Transform2d(Meters.of(1), Inches.zero(), DrivetrainConstants.RED_ALLIANCE_FORWARD_DIRECTION))));
     }
 
     public void configureDefaultBindings() {

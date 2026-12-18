@@ -33,6 +33,7 @@ import org.wpilib.math.geometry.Transform2d;
 import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.linalg.Matrix;
+import org.wpilib.math.linalg.VecBuilder;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
 import org.wpilib.networktables.NetworkTableInstance;
@@ -432,27 +433,30 @@ public class Vision {
       double[] lastTimestamps = new double[Cameras.values().length];
       ArrayList<Pose2d> cameraMesuredPoses = new ArrayList<Pose2d>();
       while (true) {
-        for (Cameras camera : Cameras.values()) {
+        // for (Cameras camera : Cameras.values()) {
 
-          Optional<EstimatedRobotPose> est = camera.getEstimatedGlobalPose();
-          if (est.isEmpty()) continue;
+        //   Optional<EstimatedRobotPose> est = camera.getEstimatedGlobalPose();
+        //   if (est.isEmpty()) continue;
 
-        EstimatedRobotPose pose = est.get();
-        if (pose.timestampSeconds <= lastTimestamps[camera.ordinal()]) continue; // nothing new
-        lastTimestamps[camera.ordinal()] = pose.timestampSeconds;
+        // EstimatedRobotPose pose = est.get();
+        // if (pose.timestampSeconds <= lastTimestamps[camera.ordinal()]) continue; // nothing new
+        // lastTimestamps[camera.ordinal()] = pose.timestampSeconds;
 
-        boolean seesTarget = false;
-        for (PhotonTrackedTarget t : pose.targetsUsed) {
-          if (t.getFiducialId() == fiducialID) seesTarget = true;
-        }
-        if (!seesTarget) continue;
+        // boolean seesTarget = false;
+        // for (PhotonTrackedTarget t : pose.targetsUsed) {
+        //   if (t.getFiducialId() == fiducialID) seesTarget = true;
+        // }
+        // if (!seesTarget) continue;
 
-        Pose2d robotPose = pose.estimatedPose.toPose2d();
-        Telemetry.log("Pose from tag", robotPose);
-        if (!Objects.equals(robotPose, new Pose2d()))
-          drivetrain.resetPose(robotPose);
-      }
+        // Pose2d robotPose = pose.estimatedPose.toPose2d();
+        // Telemetry.log("Pose from tag", robotPose);
+        // if (!Objects.equals(robotPose, new Pose2d()))
+        //   drivetrain.resetPose(robotPose);
+      // }
       // drivetrain.resetPose(averagePose2d(arrayListToPose2dArray(cameraMesuredPoses)));
+        drivetrain.setStateStdDevs(VecBuilder.fill(10, 10, 0.1));
+        drivetrain.setVisionMeasurementStdDevs(VecBuilder.fill(0.1, 0.1, 10));
+        updatePoseEstimation(drivetrain);
       coroutine.yield();
     }
   }).whenCanceled(() -> m_bypassVision = false).named("Pose from Tag");
